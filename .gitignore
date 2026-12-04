@@ -21,3 +21,6 @@ Scripts/debug-harness/__pycache__/
 Scripts/debug-harness/fixtures/.index.json
 .scratch/
 .planning/
+
+# Release zips built by Scripts/package.sh
+dist/

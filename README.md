@@ -25,7 +25,21 @@ A hotkey-summoned, edge-anchored notes panel for macOS. Tap a global shortcut, a
 
 CI: the `test` job in `.github/workflows/test.yml` runs `swift test` on a macOS runner for every push and pull request.
 
-## Build and run
+## Install
+
+Requires macOS 14 or later. No Xcode needed.
+
+1. Download `Sidekick-<version>.zip` from the [latest release](https://github.com/ozlar34/Sidekick/releases/latest).
+2. Unzip it and move `Sidekick.app` to `/Applications`.
+3. Open it. Sidekick is not notarized by Apple, so macOS blocks the first launch. Allow it once, in either way:
+   - System Settings → Privacy & Security → **Open Anyway**, or
+   - run `xattr -dr com.apple.quarantine /Applications/Sidekick.app` in Terminal, then open the app again.
+
+A welcome window then shows the global shortcut and where notes are saved.
+
+The app is a universal build (Apple Silicon and Intel). It is tested on Apple Silicon only.
+
+## Build from source
 
 Requires Xcode 15+ / Swift 5.9+.
 
@@ -34,6 +48,8 @@ Requires Xcode 15+ / Swift 5.9+.
 ```
 
 Builds a release `.app` to `/Applications/Sidekick.app` and launches it.
+
+To make the release zip: `Scripts/package.sh <version>` writes `dist/Sidekick-<version>.zip`.
 
 ## License
 
