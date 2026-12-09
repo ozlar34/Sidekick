@@ -223,6 +223,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func didChangeText() {
         super.didChangeText()
         let edited = pendingStyleRange
+        dismissIdleLinkCard()
         // Undo and redo give back what the user chose (Cmd+Z of a pill means "keep the characters").
         typedURLMayComplete = edited != nil && undoManager?.isUndoing != true && undoManager?.isRedoing != true
         normalizeStyle()
@@ -260,7 +261,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        let old = selectedRange()
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if selectedRange() != old { dismissIdleLinkCard() }
         if let armed = armedTyping, selectedRange().length > 0 || selectedRange().location != armed.location { armedTyping = nil }
         refreshTailTypingAttributes()
         publishFormatState()
@@ -496,7 +499,19 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     }
 
     /// The full address shown when the pointer rests on a link, pill or found address at `point` (view coordinates).
-    func toolTip(at point: NSPoint) -> String? { address(at: point) }
+    func toolTip(at point: NSPoint) -> String? { address(at: point).map { $0 + Self.openHint } }
+
+    /// Second line of the tooltip: how the address is opened.
+    static let openHint = "\n⌘-click to open"
+
+    /// The link that the context menu was opened on (its items act on it).
+    var contextLinkTarget: LinkTarget?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        if let menu { addLinkItems(to: menu, at: convert(event.locationInWindow, from: nil)) }
+        return menu
+    }
 
     /// Pointing hand over a link, pill or found address while Command is down (Cmd+click opens it); nil (the text
     /// cursor's default) everywhere else.
@@ -592,8 +607,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func mouseDown(with event: NSEvent) {
         // Cmd+click opens a link, a pill or a found address and leaves the caret alone; a plain click is native
         // (it places the caret).
-        if event.modifierFlags.contains(.command), let address = address(at: convert(event.locationInWindow, from: nil)) {
-            if let url = URL(string: address) { openURL(url) }
+        let point = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command), let address = address(at: point) {
+            open(address: address)
             return
         }
         if isEditable, let hit = NoteTextEngine.checkbox(in: self, at: convert(event.locationInWindow, from: nil)) {
@@ -601,10 +617,23 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             return
         }
         let before = selectedRange()
+        let plainClick = event.clickCount == 1 && event.modifierFlags.intersection([.shift, .control, .option]).isEmpty
+        let cardRange = linkField?.hasFocus == false ? shownCardRange : nil
+        dismissIdleLinkCard()
         super.mouseDown(with: event)
         // After the click, so that the text under the pointer does not move while the click is read.
         if before.length == 0, selectedRange() != before { completeTypedURL(at: before.location) }
+        // A click on a pill shows its card (a pill holds no caret position, so the click can mean nothing else). A second
+        // click on the same pill only closes the card.
+        if plainClick, selectedRange().length == 0, let index = NoteTextEngine.characterIndex(in: self, at: point),
+           let target = linkTarget(atCharacter: index), case .pill = target.kind, target.range != cardRange {
+            showLinkCard(for: target, focus: false)
+            shownCardRange = target.range
+        }
     }
+
+    /// The pill whose card a click showed.
+    private var shownCardRange: NSRange?
 
     // MARK: A typed URL that the user leaves
 

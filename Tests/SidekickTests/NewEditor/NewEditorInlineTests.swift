@@ -46,6 +46,21 @@ final class NewEditorInlineTests: XCTestCase {
         XCTAssertEqual(h.caret, before)
     }
 
+    func testALongAddressIsShownWithoutItsQueryAndTheChipFitsItsLine() {
+        XCTAssertEqual(NotePillAttachment.displayText(forAddress: "https://youtube.com/watch?v=dQw4w9WgXcQ"), "youtube.com/watch?v=dQw4w9WgXcQ",
+                       "a short address keeps its query")
+        XCTAssertEqual(NotePillAttachment.displayText(forAddress: "https://www.shop.example/en/dp/B0CHX1W1XY/ref=sr_1_3?crid=2K8L9QJ3ZP7XN&qid=1733700000#top"),
+                       "shop.example/en/dp/B0CHX1W1XY/ref=sr_1_3")
+        let long = "https://docs.example.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFGH/edit"
+        for (markdown, width) in [("see \(long) end\n", CGFloat(900)), ("see \(long) end\n", 180), ("- item \(long)\n", 180)] {
+            let h = NewEditorHost(markdown: markdown, size: CGSize(width: width, height: 400))
+            let tv = h.textView
+            guard let pill = tv.hoverTargets.first?.rects.first, let tc = tv.textContainer else { XCTFail("no pill"); continue }
+            XCTAssertLessThanOrEqual(pill.width, NotePillCell.maxWidth + 0.5, markdown)
+            XCTAssertLessThanOrEqual(pill.maxX, tv.textContainerOrigin.x + tc.size.width - tc.lineFragmentPadding + 0.5, "\(markdown) at \(width): inside the text area")
+        }
+    }
+
     func testPillLooksLikeTodaysChip() throws {
         let h = NewEditorHost(markdown: "go https://www.example.com/a/ now [https://x.y](https://x.y) end\n")
         let targets = h.textView.hoverTargets
@@ -243,7 +258,7 @@ final class NewEditorInlineTests: XCTestCase {
         XCTAssertEqual(attrs(h, "mono")[.backgroundColor] as? NSColor, .quaternaryLabelColor)
         XCTAssertNil(attrs(h, "plain")[.backgroundColor])
         XCTAssertEqual(attrs(h, "lab")[.foregroundColor] as? NSColor, .linkColor)
-        XCTAssertEqual(attrs(h, "lab")[.underlineStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        XCTAssertNil(attrs(h, "lab")[.underlineStyle], "a link is known by its colour; the underline is the user's mark")
         XCTAssertNil(attrs(h, "lab")[.link], "AppKit's own link handling is not used: a plain click places the caret")
         XCTAssertTrue(traits("bo").contains(.boldFontMask))
         XCTAssertTrue(traits("both").contains(.boldFontMask) && traits("both").contains(.italicFontMask))
@@ -357,14 +372,14 @@ final class NewEditorInlineTests: XCTestCase {
         let lm = tv.layoutManager!
         let g = text.range(of: "google.com")
         XCTAssertEqual(lm.temporaryAttribute(.foregroundColor, atCharacterIndex: g.location, effectiveRange: nil) as? NSColor, .linkColor)
-        XCTAssertNotNil(lm.temporaryAttribute(.underlineStyle, atCharacterIndex: g.location, effectiveRange: nil))
+        XCTAssertNil(lm.temporaryAttribute(.underlineStyle, atCharacterIndex: g.location, effectiveRange: nil), "the same look as a link")
         XCTAssertNil(lm.temporaryAttribute(.foregroundColor, atCharacterIndex: text.range(of: "README").location, effectiveRange: nil))
 
         let target = tv.hoverTargets.first { $0.address == "https://melati.ge" }
         XCTAssertNotNil(target, "found addresses get a pointing hand and tooltip like links")
         if let r = target?.rects.first {
             let p = NSPoint(x: r.midX, y: r.midY)
-            XCTAssertEqual(tv.toolTip(at: p), "https://melati.ge")
+            XCTAssertEqual(tv.toolTip(at: p), "https://melati.ge" + NoteTextView.openHint)
             XCTAssertEqual(tv.cursor(at: p, modifiers: .command), NSCursor.pointingHand)
         }
 
@@ -382,7 +397,7 @@ final class NewEditorInlineTests: XCTestCase {
         guard targets.count == 2, targets.allSatisfy({ !$0.rects.isEmpty }) else { return }
         for t in targets {
             let p = NSPoint(x: t.rects[0].midX, y: t.rects[0].midY)
-            XCTAssertEqual(h.textView.toolTip(at: p), t.address)
+            XCTAssertEqual(h.textView.toolTip(at: p), t.address + NoteTextView.openHint, "the address, and how to open it")
             XCTAssertEqual(h.textView.cursor(at: p, modifiers: .command), NSCursor.pointingHand)
             XCTAssertNil(h.textView.cursor(at: p, modifiers: []), "without Command a click edits, so no hand")
         }
@@ -423,7 +438,7 @@ final class NewEditorInlineTests: XCTestCase {
         guard let first = t.first else { return }
         XCTAssertGreaterThan(first.rects.count, 2)
         for r in first.rects {
-            XCTAssertEqual(h.textView.toolTip(at: NSPoint(x: r.midX, y: r.midY)), "http://x.y/z")
+            XCTAssertEqual(h.textView.toolTip(at: NSPoint(x: r.midX, y: r.midY)), "http://x.y/z" + NoteTextView.openHint)
         }
     }
 

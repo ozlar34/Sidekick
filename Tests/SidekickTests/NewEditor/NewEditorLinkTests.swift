@@ -20,8 +20,12 @@ final class NewEditorLinkTests: XCTestCase {
     private func host(_ markdown: String) -> NewEditorHost {
         let h = NewEditorHost(markdown: markdown)
         delegate.formatTargetOverride = { [unowned h] in h.textView }
+        h.textView.clipboard = pasteboard
         return h
     }
+
+    /// A board of the test's own, so that the user's clipboard is left alone.
+    private let pasteboard = NSPasteboard.withUniqueName()
 
     private var formatMenu: NSMenu { NSApp.mainMenu!.items.first { $0.submenu?.title == "Format" }!.submenu! }
 
@@ -75,7 +79,7 @@ final class NewEditorLinkTests: XCTestCase {
         h.textView.beginLinkEdit()
         XCTAssertNotNil(h.textView.linkField, "beginLinkEdit, the entry point of the Format menu action")
         commit("u", h)
-        XCTAssertEqual(h.markdown, "hello [world](u)")
+        XCTAssertEqual(h.markdown, "hello [world](https://u)", "an address with no scheme gets https://, so that it opens")
     }
 
     func testALinkOverMarkedTextKeepsTheMarksAndTheVisibleText() {
@@ -108,16 +112,154 @@ final class NewEditorLinkTests: XCTestCase {
     }
 
     func testALinkOverTextThatEqualsItsAddressIsShownAsAPill() {
-        let h = host("see example.com now")
-        select("example.com", in: h)
+        let h = host("see h\\://example.com now")
+        select("h://example.com", in: h)
         cmdK(h)
-        commit("example.com", h)
-        XCTAssertEqual(h.markdown, "see [example.com](example.com) now", "a label equal to its address is the pill's link form")
+        commit("h://example.com", h)
+        XCTAssertEqual(h.markdown, "see [h://example.com](h://example.com) now", "a label equal to its address is the pill's link form")
         XCTAssertEqual(h.string, "see \u{FFFC} now", "shown as one pill object")
         XCTAssertEqual(h.string, NewEditorHost(markdown: h.markdown).string, "the same as after a reload")
         h.undo()
-        XCTAssertEqual(h.markdown, "see example.com now")
-        XCTAssertEqual(h.string, "see example.com now")
+        XCTAssertEqual(h.markdown, "see h\\://example.com now")
+        XCTAssertEqual(h.string, "see h://example.com now")
+    }
+
+    // MARK: the card: text, scheme, found addresses, buttons, paste, context menu
+
+    func testATypedAddressGetsASchemeOnlyWhenItHasNone() {
+        for (typed, address) in [("example.com/a", "https://example.com/a"), ("a@b.co", "mailto:a@b.co"), ("http://x.y", "http://x.y"),
+                                 ("mailto:a@b.co", "mailto:a@b.co"), ("obsidian://open?vault=v", "obsidian://open?vault=v"),
+                                 ("localhost:3000/x", "https://localhost:3000/x"), ("#part", "#part"), ("/abs", "/abs"), ("  ", "")] {
+            XCTAssertEqual(NoteTextView.address(fromTyped: typed), address, typed)
+        }
+    }
+
+    func testTheCardFitsANarrowTextArea() {
+        let h = NewEditorHost(markdown: "hello [world](https://e.co) and more words", size: CGSize(width: 240, height: 400))
+        delegate.formatTargetOverride = { [unowned h] in h.textView }
+        h.select(8)
+        let field = cmdK(h)!
+        XCTAssertLessThanOrEqual(field.frame.maxX, h.textView.bounds.width, "the whole card is inside the view")
+        XCTAssertGreaterThanOrEqual(field.frame.minX, 0)
+        XCTAssertEqual(field.labelValue, "world")
+        XCTAssertEqual(field.buttons.map(\.title), ["Open", "Copy", "Remove"])
+        h.pressInField(.escape)
+        select("hello", in: h)
+        let create = cmdK(h)!
+        XCTAssertNil(create.labelField, "a new link: its text is the selection")
+        XCTAssertEqual(create.buttons.count, 0)
+        h.pressInField(.escape)
+    }
+
+    func testTheTextFieldChangesTheLabelAndMakesAPillALink() {
+        let h = host("go [label](https://e.co/p) end")
+        h.select(5)
+        let field = cmdK(h)!
+        field.labelField!.stringValue = "new text"
+        h.pressInField(.enter)
+        XCTAssertEqual(h.markdown, "go [new text](https://e.co/p) end")
+        h.undo()
+        XCTAssertEqual(h.markdown, "go [label](https://e.co/p) end", "one undo step")
+
+        let p = host("see https://e.co/p now")
+        p.select(5)
+        let card = cmdK(p)!
+        XCTAssertEqual(card.labelValue, "", "a pill has no text of its own")
+        card.labelField!.stringValue = "the page"
+        p.pressInField(.enter)
+        XCTAssertEqual(p.markdown, "see [the page](https://e.co/p) now")
+        XCTAssertEqual(p.string, "see the page now")
+
+        let e = host("go [label](https://e.co/p) end")
+        e.select(5)
+        cmdK(e)!.labelField!.stringValue = ""
+        e.pressInField(.enter)
+        XCTAssertEqual(e.string, "go \u{FFFC} end", "a link with no text is a pill")
+    }
+
+    func testCmdKOnAFoundAddressShowsItAndMakesItALinkOnlyWhenChanged() {
+        let h = host("see google.com now")
+        h.select(8)
+        let field = cmdK(h)
+        XCTAssertEqual(field?.stringValue, "https://google.com")
+        XCTAssertEqual(field?.labelValue, "google.com")
+        XCTAssertEqual(field?.buttons.map(\.title), ["Open", "Copy"])
+        h.pressInField(.enter)
+        XCTAssertEqual(h.markdown, "see google.com now", "unchanged: the text stays plain text")
+        XCTAssertEqual(h.textView.undoManager?.canUndo, false)
+        h.select(8)
+        cmdK(h)
+        h.clearField()
+        commit("google.com/maps", h)
+        XCTAssertEqual(h.markdown, "see [google.com](https://google.com/maps) now")
+    }
+
+    func testTheButtonsOpenCopyAndRemove() {
+        var opened: [URL] = []
+        func card(_ h: NewEditorHost) -> NoteLinkFieldView { h.select(5); return cmdK(h)! }
+        let h = host("go [label](https://e.co/p) end")
+        h.textView.openURL = { opened.append($0) }
+        card(h).buttons[0].performClick(nil)
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://e.co/p"])
+        XCTAssertNil(h.textView.linkField, "the card closes")
+        XCTAssertTrue(h.window.firstResponder === h.textView)
+        card(h).buttons[1].performClick(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "https://e.co/p")
+        card(h).buttons[2].performClick(nil)
+        XCTAssertEqual(h.markdown, "go label end")
+        h.undo()
+        XCTAssertEqual(h.markdown, "go [label](https://e.co/p) end")
+    }
+
+    func testAClickOnAPillShowsTheCardAndLeavesTheFocusInTheNote() {
+        let h = host("see https://e.co/p now")
+        let pill = h.textView.hoverTargets[0].rects[0]
+        h.click(at: NSPoint(x: pill.midX, y: pill.midY))
+        let card = h.textView.linkField
+        XCTAssertNotNil(card)
+        XCTAssertTrue(h.window.firstResponder === h.textView, "typing goes to the note, never to the address")
+        h.type("x")
+        XCTAssertNil(h.textView.linkField, "the card goes away when the user goes on in the note")
+        XCTAssertTrue(h.markdown.contains("https://e.co/p"), h.markdown)
+        // A click on text that is a link places the caret and shows nothing.
+        let l = host("go [label](https://e.co/p) end")
+        let label = l.textView.hoverTargets[0].rects[0]
+        l.click(at: NSPoint(x: label.midX, y: label.midY))
+        XCTAssertNil(l.textView.linkField)
+    }
+
+    func testAnAddressPastedOnSelectedTextMakesItALink() {
+        let h = host("read the docs now")
+        select("the docs", in: h)
+        pasteboard.clearContents()
+        pasteboard.setString(" https://e.co/docs\n", forType: .string)
+        h.textView.paste(nil)
+        XCTAssertEqual(h.markdown, "read [the docs](https://e.co/docs) now")
+        XCTAssertEqual(h.textView.selectedRange(), NSRange(location: 13, length: 0), "the caret is after the link")
+        h.undo()
+        XCTAssertEqual(h.markdown, "read the docs now", "one undo step")
+        // Text that is not one address replaces the selection, as before.
+        select("the docs", in: h)
+        pasteboard.clearContents()
+        pasteboard.setString("see https://e.co/docs", forType: .string)
+        h.textView.paste(nil)
+        XCTAssertEqual(h.string, "read see \u{FFFC} now")
+    }
+
+    func testTheContextMenuOfALinkHasItsActions() {
+        let h = host("go [label](https://e.co/p) and google.com end")
+        func titles(at text: String) -> [String] {
+            let r = NoteTextEngine.rects(of: NSString(string: h.string).range(of: text), in: h.textView)[0]
+            let menu = NSMenu()
+            h.textView.addLinkItems(to: menu, at: NSPoint(x: r.midX, y: r.midY))
+            return menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+        }
+        XCTAssertEqual(titles(at: "label"), ["Open Link", "Copy Link", "Edit Link…", "Remove Link"])
+        XCTAssertEqual(titles(at: "google.com"), ["Open Link", "Copy Link", "Edit Link…"])
+        XCTAssertEqual(titles(at: "end"), [])
+        _ = titles(at: "label")
+        h.textView.removeContextLink(nil)
+        XCTAssertEqual(h.markdown, "go label and google.com end")
     }
 
     // MARK: criterion 2: Cmd+K on an existing link or pill edits its address
@@ -137,7 +279,7 @@ final class NewEditorLinkTests: XCTestCase {
         select("abe", in: h)
         XCTAssertEqual(cmdK(h)?.stringValue, "u1")
         commit("u2", h)
-        XCTAssertEqual(h.markdown, "go [label](u2) end")
+        XCTAssertEqual(h.markdown, "go [label](https://u2) end")
     }
 
     func testCmdKNextToABarePillEditsItAndKeepsTheBareForm() {
@@ -261,7 +403,7 @@ final class NewEditorLinkTests: XCTestCase {
         cmdK(h)
         h.clearField()
         commit("v", h)
-        XCTAssertEqual(h.markdown, "*a*   b\n\n[x](v)  \n- [ ] t\n")
+        XCTAssertEqual(h.markdown, "*a*   b\n\n[x](https://v)  \n- [ ] t\n")
     }
 
     // MARK: criterion 6: Return commits, Escape cancels, focus and selection come back

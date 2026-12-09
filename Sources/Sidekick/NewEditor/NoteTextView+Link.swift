@@ -1,41 +1,83 @@
 import AppKit
 import NoteDocument
 
-/// The small address field of Cmd+K: a rounded box with one text field, drawn in the text view under the selection (or
-/// under the link or pill it edits). Return commits, Escape cancels, losing the focus (a click elsewhere) cancels without
-/// taking the focus back.
+/// The link card of Cmd+K and of a click on a pill: a rounded box in the text view under the selection (or under the
+/// link, pill or address it is for). It holds a Text field (not for a new link: its text is the selection), an Address
+/// field and, for a link that exists, the buttons Open, Copy and Remove. Return commits, Escape cancels, losing the
+/// focus (a click elsewhere) cancels without taking the focus back.
 final class NoteLinkFieldView: NSView, NSTextFieldDelegate {
-    enum Result { case commit(String), cancel(restoreFocus: Bool) }
+    enum Action: String { case open = "Open", copy = "Copy", remove = "Remove" }
+    enum Result { case commit(address: String, text: String?), cancel(restoreFocus: Bool), action(Action) }
 
-    static let size = NSSize(width: 300, height: 30)
+    static let maxWidth: CGFloat = 300
+    private static let rowHeight: CGFloat = 22, pad: CGFloat = 8, gap: CGFloat = 6, captionWidth: CGFloat = 52
 
+    /// The Address field.
     let textField = NSTextField()
-    /// What the field shows now (while it is being edited, the field editor holds the text).
-    var stringValue: String { (textField.currentEditor()?.string) ?? textField.stringValue }
+    /// The Text field; nil for a new link.
+    let labelField: NSTextField?
+    private(set) var buttons: [NSButton] = []
+    /// What a field shows now (while it is being edited, the field editor holds the text).
+    var stringValue: String { value(of: textField) }
+    var labelValue: String? { labelField.map(value(of:)) }
     var onFinish: ((Result) -> Void)?
     private var finished = false
 
-    init(address: String) {
-        super.init(frame: NSRect(origin: .zero, size: Self.size))
+    /// `text` nil: no Text field. `width` is the room the text view has for the card.
+    init(address: String, text: String?, actions: [Action], width: CGFloat) {
+        labelField = text == nil ? nil : NSTextField()
+        super.init(frame: .zero)
         wantsLayer = true
         setAccessibilityIdentifier("sidekick.linkAddressField")
-        textField.frame = NSRect(x: 10, y: 5, width: Self.size.width - 20, height: 20)
-        textField.isBordered = false
-        textField.isBezeled = false
-        textField.drawsBackground = false
-        textField.focusRingType = .none
-        textField.font = .systemFont(ofSize: 13)
-        textField.placeholderString = "Link address"
-        textField.cell?.isScrollable = true
-        textField.cell?.usesSingleLineMode = true
-        textField.stringValue = address
-        textField.delegate = self
-        textField.setAccessibilityLabel("Link address")
-        addSubview(textField)
+        let width = min(Self.maxWidth, width)
+        var y = Self.pad
+        func row(_ caption: String, _ field: NSTextField, value: String, placeholder: String) {
+            let label = NSTextField(labelWithString: caption)
+            label.font = .systemFont(ofSize: 11.5)
+            label.textColor = .secondaryLabelColor
+            label.frame = NSRect(x: Self.pad + 2, y: y + 3, width: Self.captionWidth, height: 16)
+            addSubview(label)
+            field.frame = NSRect(x: Self.pad + Self.captionWidth, y: y, width: width - Self.pad * 2 - Self.captionWidth, height: Self.rowHeight)
+            field.font = .systemFont(ofSize: 13)
+            field.bezelStyle = .roundedBezel
+            field.focusRingType = .none
+            field.placeholderString = placeholder
+            field.cell?.isScrollable = true
+            field.cell?.usesSingleLineMode = true
+            field.stringValue = value
+            field.delegate = self
+            field.setAccessibilityLabel(placeholder)
+            addSubview(field)
+            y += Self.rowHeight + Self.gap
+        }
+        if let labelField, let text { row("Text", labelField, value: text, placeholder: "Link text") }
+        row("Address", textField, value: address, placeholder: "Link address")
+        labelField?.nextKeyView = textField
+        textField.nextKeyView = labelField ?? textField
+        if !actions.isEmpty {
+            var x = Self.pad
+            for action in actions {
+                let button = NSButton(title: action.rawValue, target: self, action: #selector(pressed(_:)))
+                button.bezelStyle = .rounded
+                button.controlSize = .small
+                button.font = .systemFont(ofSize: 11.5)
+                button.refusesFirstResponder = true     // a press does not take the focus from the field or the note
+                button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+                button.setAccessibilityIdentifier("sidekick.link." + action.rawValue.lowercased())
+                button.sizeToFit()
+                button.frame.origin = NSPoint(x: x, y: y)
+                addSubview(button)
+                buttons.append(button)
+                x = button.frame.maxX + 4
+            }
+            y += Self.rowHeight + Self.gap
+        }
+        frame.size = NSSize(width: width, height: y - Self.gap + Self.pad)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
@@ -51,32 +93,59 @@ final class NoteLinkFieldView: NSView, NSTextFieldDelegate {
         layer?.shadowOffset = CGSize(width: 0, height: -2)
     }
 
+    private func value(of field: NSTextField) -> String { (field.currentEditor()?.string) ?? field.stringValue }
+
+    /// True while one of the fields has the keyboard focus.
+    var hasFocus: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false }
+
     private func finish(_ result: Result) {
         guard !finished else { return }
         finished = true
         onFinish?(result)
     }
 
+    /// Closes the card with no result (a card that was only shown, when the user goes on in the note).
+    func dismiss() {
+        finished = true
+        removeFromSuperview()
+    }
+
+    @objc private func pressed(_ sender: NSButton) {
+        if let action = Action(rawValue: sender.identifier?.rawValue ?? "") { finish(.action(action)) }
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
-        case #selector(NSResponder.insertNewline(_:)): finish(.commit(textView.string)); return true
+        case #selector(NSResponder.insertNewline(_:)): finish(.commit(address: stringValue, text: labelValue)); return true
         case #selector(NSResponder.cancelOperation(_:)): finish(.cancel(restoreFocus: true)); return true
         default: return false
         }
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) { finish(.cancel(restoreFocus: false)) }
+    func controlTextDidEndEditing(_ obj: Notification) {
+        // Tab, or a click in the card, moves between its fields: the card stays if the focus is still in it afterwards.
+        let movement = obj.userInfo?["NSTextMovement"] as? Int
+        let tabbed = movement == NSTextMovement.tab.rawValue || movement == NSTextMovement.backtab.rawValue
+        var clickedInside = false
+        if let e = NSApp.currentEvent, e.type == .leftMouseDown, e.window === window { clickedInside = bounds.contains(convert(e.locationInWindow, from: nil)) }
+        guard tabbed || clickedInside else { return finish(.cancel(restoreFocus: false)) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.hasFocus else { return }
+            self.finish(.cancel(restoreFocus: false))
+        }
+    }
 }
 
 /// Cmd+K in the new editor. The link is a mark on the buffer's characters (a pill is one object character whose address is
 /// in its style), changed with one replace through the view's change notifications: one undo step, and the note document
 /// follows from the buffer as for any other edit (an unedited link keeps its bytes).
 extension NoteTextView {
-    /// What Cmd+K acts on.
+    /// What the link card acts on.
     struct LinkTarget {
-        enum Kind: Equatable { case create, link, pill(PillForm) }
+        /// `found`: an address written as plain text (`NoteFoundLinks`), which is not a link in the file yet.
+        enum Kind: Equatable { case create, link, pill(PillForm), found }
         let kind: Kind
-        /// The text the link is made on, or the whole link or pill it edits.
+        /// The text the link is made on, or the whole link, pill or found address.
         let range: NSRange
         /// The current address; empty for a new link.
         let address: String
@@ -84,7 +153,7 @@ extension NoteTextView {
 
     private static var pillCounter = 1 << 20
 
-    /// The open address field, if any.
+    /// The open link card, if any.
     var linkField: NoteLinkFieldView? { subviews.lazy.compactMap { $0 as? NoteLinkFieldView }.first }
 
     // MARK: Finding the target
@@ -104,14 +173,27 @@ extension NoteTextView {
         return LinkTarget(kind: .link, range: NSRange(location: lo, length: hi - lo), address: address)
     }
 
-    /// A link or pill at the caret (the character before it first, then the one after), the link or pill a selection lies
-    /// in, else the selected text. Nothing in a code block, a table or a divider, on an empty selection, or across lines.
+    /// The found address that holds `index`, or that ends at it with `orEndsAt`.
+    private func foundTarget(at index: Int, orEndsAt: Bool = false) -> LinkTarget? {
+        guard let f = foundLinks.first(where: { NSLocationInRange(index, $0.range) || (orEndsAt && NSMaxRange($0.range) == index) }) else { return nil }
+        return LinkTarget(kind: .found, range: f.range, address: f.address)
+    }
+
+    /// The link, pill or found address that character `index` is part of (what a click or a right-click is on).
+    func linkTarget(atCharacter index: Int) -> LinkTarget? {
+        guard isEditable, let (_, para) = paragraph(at: index), holdsMarks(kind(of: para)) else { return nil }
+        return linkObject(at: index, in: para) ?? foundTarget(at: index)
+    }
+
+    /// A link or pill at the caret (the character before it first, then the one after), else a found address there; the
+    /// link or pill a selection lies in, else the selected text. Nothing in a code block, a table or a divider, on an
+    /// empty selection away from any address, or across lines.
     func linkTarget() -> LinkTarget? {
         guard isEditable, let storage = textStorage else { return nil }
         let sel = selectedRange()
         guard let (_, para) = paragraph(at: sel.location), holdsMarks(kind(of: para)), NSMaxRange(sel) <= NSMaxRange(para) else { return nil }
         if sel.length == 0 {
-            return linkObject(at: sel.location - 1, in: para) ?? linkObject(at: sel.location, in: para)
+            return linkObject(at: sel.location - 1, in: para) ?? linkObject(at: sel.location, in: para) ?? foundTarget(at: sel.location, orEndsAt: true)
         }
         if let first = linkObject(at: sel.location, in: para), NSMaxRange(sel) <= NSMaxRange(first.range) { return first }
         // Text that can take a link: not a pill, not code.
@@ -122,48 +204,147 @@ extension NoteTextView {
         return linkable ? LinkTarget(kind: .create, range: sel, address: "") : nil
     }
 
-    // MARK: The field
+    // MARK: The card
 
-    /// Opens the address field (Cmd+K, Format > Link, the toolbar and popover Link button).
+    /// Opens the link card with the focus in its Address field (Cmd+K, Format > Link, the toolbar and popover Link
+    /// button, Edit Link in the context menu).
     func beginLinkEdit() {
         if let open = linkField {
-            // Already open: bring the focus back to it if it left (asking again would end its editing).
-            if !((window?.firstResponder as? NSView)?.isDescendant(of: open) ?? false) { window?.makeFirstResponder(open.textField) }
+            // Already open: bring the focus to it (asking again would end its editing).
+            if !open.hasFocus { window?.makeFirstResponder(open.textField); open.textField.currentEditor()?.selectAll(nil) }
             return
         }
-        guard let window, let target = linkTarget() else { return }
+        if let target = linkTarget() { showLinkCard(for: target, focus: true) }
+    }
+
+    /// Shows the card for `target`. Without `focus` the caret stays in the note and the card goes away as soon as the
+    /// user goes on there (a click on a pill: the buttons are what it is for, and typing must not reach the address).
+    func showLinkCard(for target: LinkTarget, focus: Bool) {
+        if let open = linkField { open.dismiss() }
+        guard let window else { return }
         let saved = selectedRange()
         let opened = (content: content, text: string)
-        let field = NoteLinkFieldView(address: target.address)
-        field.frame.origin = linkFieldOrigin(for: target.range)
+        let text: String?
+        var actions: [NoteLinkFieldView.Action] = [.open, .copy, .remove]
+        switch target.kind {
+        case .create: text = nil; actions = []
+        case .pill: text = ""
+        case .link: text = (string as NSString).substring(with: target.range)
+        case .found: text = (string as NSString).substring(with: target.range); actions = [.open, .copy]
+        }
+        let field = NoteLinkFieldView(address: target.address, text: text, actions: actions, width: max(180, bounds.width - 16))
+        field.frame.origin = linkFieldOrigin(for: target.range, size: field.frame.size)
         addSubview(field)
         scrollToVisible(field.frame)
         field.onFinish = { [weak self, weak field] result in
+            let hadFocus = field?.hasFocus ?? false
             field?.removeFromSuperview()
             guard let self else { return }
-            var selection = saved
+            // The note must still be what the card was opened on.
+            let current = self.content === opened.content && self.string == opened.text
+            var selection = hadFocus ? saved : self.selectedRange()
             switch result {
-            case .commit(let raw):
-                // The note must still be what the field was opened on.
-                if self.content === opened.content, self.string == opened.text, let mapped = self.applyLink(raw, to: target, selection: saved) { selection = mapped }
+            case .commit(let raw, let text):
+                if current, let mapped = self.applyLink(raw, text: text, to: target, selection: selection) { selection = mapped }
+                window.makeFirstResponder(self)
+            case .action(let action):
+                switch action {
+                case .open: self.open(address: target.address)
+                case .copy:
+                    self.clipboard.clearContents()
+                    self.clipboard.setString(target.address, forType: .string)
+                case .remove:
+                    if current, let mapped = self.applyLink("", text: nil, to: target, selection: selection) { selection = mapped }
+                }
                 window.makeFirstResponder(self)
             case .cancel(let restoreFocus):
                 if restoreFocus { window.makeFirstResponder(self) }
             }
             self.setSelectedRange(selection)
         }
+        guard focus else { return }
         window.makeFirstResponder(field.textField)
         field.textField.currentEditor()?.selectAll(nil)   // typing replaces the address shown
     }
 
+    /// A card that was only shown (the focus never went into it) closes when the user goes on in the note.
+    func dismissIdleLinkCard() {
+        if let open = linkField, !open.hasFocus { open.dismiss() }
+    }
+
+    func open(address: String) {
+        if let url = URL(string: address) { openURL(url) }
+    }
+
     /// Under the start of `range`, or above it when there is no room below.
-    private func linkFieldOrigin(for range: NSRange) -> NSPoint {
-        let size = NoteLinkFieldView.size
+    private func linkFieldOrigin(for range: NSRange, size: NSSize) -> NSPoint {
         let anchor = NoteTextEngine.caretRect(in: self, at: range.location)
         var y = anchor.maxY + 4
         if y + size.height > bounds.height, anchor.minY - 4 - size.height >= 0 { y = anchor.minY - 4 - size.height }
         let x = min(max(anchor.minX, 8), max(8, bounds.width - size.width - 8))
         return NSPoint(x: x, y: y)
+    }
+
+    // MARK: Context menu
+
+    /// Open, Copy, Edit and Remove for the link, pill or address under a right-click, above the text view's own items.
+    func addLinkItems(to menu: NSMenu, at point: NSPoint) {
+        guard let index = NoteTextEngine.characterIndex(in: self, at: point), let target = linkTarget(atCharacter: index) else { return }
+        contextLinkTarget = target
+        var items = [NSMenuItem(title: "Open Link", action: #selector(openContextLink(_:)), keyEquivalent: ""),
+                     NSMenuItem(title: "Copy Link", action: #selector(copyContextLink(_:)), keyEquivalent: ""),
+                     NSMenuItem(title: "Edit Link…", action: #selector(editContextLink(_:)), keyEquivalent: "")]
+        if target.kind != .found { items.append(NSMenuItem(title: "Remove Link", action: #selector(removeContextLink(_:)), keyEquivalent: "")) }
+        items.append(.separator())
+        for (i, item) in items.enumerated() {
+            item.target = self
+            menu.insertItem(item, at: i)
+        }
+    }
+
+    @objc func openContextLink(_ sender: Any?) { if let t = contextLinkTarget { open(address: t.address) } }
+
+    @objc func copyContextLink(_ sender: Any?) {
+        guard let t = contextLinkTarget else { return }
+        clipboard.clearContents()
+        clipboard.setString(t.address, forType: .string)
+    }
+
+    @objc func editContextLink(_ sender: Any?) { if let t = contextLinkTarget { showLinkCard(for: t, focus: true) } }
+
+    @objc func removeContextLink(_ sender: Any?) {
+        guard let t = contextLinkTarget, let mapped = applyLink("", text: nil, to: t, selection: selectedRange()) else { return }
+        setSelectedRange(mapped)
+    }
+
+    // MARK: Paste on a selection
+
+    /// A web address pasted on selected text makes that text a link (the text stays). False when the paste is not that.
+    func linkSelection(toPasted pasted: String) -> Bool {
+        let address = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = address.lowercased()
+        guard selectedRange().length > 0, lower.hasPrefix("http://") || lower.hasPrefix("https://"), address.count > 8,
+              address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let target = linkTarget(), target.kind == .create else { return false }
+        // Selected text that is an address itself is replaced, as any other text is.
+        let selected = (string as NSString).substring(with: target.range).trimmingCharacters(in: .whitespaces).lowercased()
+        guard !selected.hasPrefix("http://"), !selected.hasPrefix("https://") else { return false }
+        guard let mapped = applyLink(address, text: nil, to: target, selection: selectedRange()) else { return false }
+        setSelectedRange(NSRange(location: NSMaxRange(mapped), length: 0))
+        return true
+    }
+
+    // MARK: The address
+
+    /// The address a typed one stands for: trimmed and made safe for the file, and with `https://` (or `mailto:` for a
+    /// mail address) when it names no scheme, so that it opens. Empty = no address.
+    static func address(fromTyped raw: String) -> String {
+        let a = Run.linkAddress(raw)
+        guard let first = a.first, !"#/.?".contains(first) else { return a }
+        if a.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*://"#, options: .regularExpression) != nil { return a }
+        if a.range(of: #"^(mailto|tel|sms|facetime|x-[a-z.\-]+):"#, options: [.regularExpression, .caseInsensitive]) != nil { return a }
+        if a.contains("@"), !a.contains("/"), !a.contains(":") { return "mailto:" + a }
+        return "https://" + a
     }
 
     // MARK: Committing
@@ -179,12 +360,24 @@ extension NoteTextView {
         return NSAttributedString(string: String(NotePillAttachment.objectCharacter), attributes: attrs)
     }
 
-    /// Applies the typed address to the target as one replace; returns the selection to show afterwards, nil when nothing changed.
-    private func applyLink(_ raw: String, to target: LinkTarget, selection saved: NSRange) -> NSRange? {
-        guard let storage = textStorage else { return nil }
-        let address = Run.linkAddress(raw)
-        guard address != target.address else { return nil }
+    /// Applies the typed address (and the typed text, for a card that has a Text field) to the target as one replace;
+    /// returns the selection to show afterwards, nil when nothing changed.
+    private func applyLink(_ raw: String, text: String?, to target: LinkTarget, selection saved: NSRange) -> NSRange? {
+        guard let storage = textStorage, NSMaxRange(target.range) <= storage.length else { return nil }
+        // An address that was left as it is keeps its bytes, also one that has no scheme.
+        let typed = Run.linkAddress(raw)
+        let address = typed == target.address ? typed : Self.address(fromTyped: raw)
         let original = storage.attributedSubstring(from: target.range)
+        let shown: String?
+        switch target.kind {
+        case .create: shown = nil
+        case .pill: shown = ""
+        case .link, .found: shown = original.string
+        }
+        // The text as the user left it: one line, no blanks around it. Nil = the card had no Text field.
+        let label = text.map { $0.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces) }
+        let textChanged = label != nil && label != shown
+        guard address != target.address || textChanged else { return nil }
         let out: NSAttributedString
         switch target.kind {
         case .pill:
@@ -195,13 +388,22 @@ extension NoteTextView {
                 attrs.removeValue(forKey: .attachment)
                 if let rest = style.removing(pill: true, link: false) { attrs[.noteStyle] = rest } else { attrs.removeValue(forKey: .noteStyle) }
                 out = NSAttributedString(string: target.address, attributes: attrs)
+            } else if let label, !label.isEmpty, label != address {
+                // A pill that gets a text of its own is a link with that text.
+                attrs.removeValue(forKey: .attachment)
+                if let rest = style.removing(pill: true, link: false) { attrs[.noteStyle] = rest } else { attrs.removeValue(forKey: .noteStyle) }
+                write(run(attrs).applying(.link(address), setting: true, bold: .asterisks, italic: .asterisk), into: &attrs)
+                out = NSAttributedString(string: label, attributes: attrs)
             } else {
                 // The pill keeps its form: the run is copied from the previous style.
                 out = pillObject(address, style: style, attrs: attrs)
             }
-        case .create, .link:
-            if address.isEmpty && target.kind == .create { return nil }
-            let marked = NSMutableAttributedString(attributedString: original)
+        case .create, .link, .found:
+            if address.isEmpty && target.kind != .link { return nil }
+            // A changed text replaces the old one and takes the marks of its first character.
+            var labelled = original
+            if textChanged, let label, !label.isEmpty { labelled = NSAttributedString(string: label, attributes: original.attributes(at: 0, effectiveRange: nil)) }
+            let marked = NSMutableAttributedString(attributedString: labelled)
             var plainLabel = true
             marked.enumerateAttributes(in: NSRange(location: 0, length: marked.length), options: []) { attrs, range, _ in
                 var attrs = attrs
@@ -212,8 +414,8 @@ extension NoteTextView {
                 write(r.applying(.link(address), setting: !address.isEmpty, bold: .asterisks, italic: .asterisk), into: &attrs)
                 marked.setAttributes(attrs, range: range)
             }
-            if !address.isEmpty, plainLabel, marked.string == address {
-                // A link whose label is its address is a pill (its link form).
+            if !address.isEmpty, plainLabel, marked.string == address || (textChanged && label?.isEmpty == true) {
+                // A link whose text is its address, or that has no text, is a pill (its link form).
                 var attrs = original.attributes(at: 0, effectiveRange: nil)
                 attrs.removeValue(forKey: .noteStyle)
                 out = pillObject(address, style: NoteRunStyle(Run(address, pill: .link), pillID: 0)!, attrs: attrs)

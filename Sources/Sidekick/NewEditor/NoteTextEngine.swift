@@ -123,16 +123,12 @@ enum NoteTextEngine {
         return rects
     }
 
-    /// Draws `ranges` like links (link color, underline) and nothing else, as temporary attributes: drawing only, never
+    /// Draws `ranges` like links (link colour) and nothing else, as a temporary attribute: drawing only, never
     /// part of the buffer, the undo history or the file.
     static func drawAsLinks(_ ranges: [NSRange], in tv: NSTextView) {
         guard let lm = tv.layoutManager, let storage = tv.textStorage else { return }
-        let all = NSRange(location: 0, length: storage.length)
-        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
-        lm.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
-        for r in ranges {
-            lm.addTemporaryAttributes([.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], forCharacterRange: r)
-        }
+        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+        for r in ranges { lm.addTemporaryAttributes([.foregroundColor: NSColor.linkColor], forCharacterRange: r) }
     }
 
     /// Every link and pill (`visible` limits them to what is on screen), in document order.
@@ -480,5 +476,20 @@ extension NoteLayoutManager {
         // Every row spans the whole grid, so that its rect is the row of the grid and not the width of its text.
         return NoteTextEngine.TableGrid(rows: rows.map { NSRect(x: left, y: $0.minY, width: right - left, height: $0.height) },
                                         columnEdges: columnEdges)
+    }
+}
+
+extension NotePillCell {
+    /// The chip also fits the line it is on (the text width of its paragraph), so it never runs past the panel edge.
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect, glyphPosition position: NSPoint,
+                            characterIndex charIndex: Int) -> NSRect {
+        var line = lineFrag.width - 2 * textContainer.lineFragmentPadding
+        if let storage = textContainer.layoutManager?.textStorage, charIndex < storage.length,
+           let ps = storage.attribute(.paragraphStyle, at: charIndex, effectiveRange: nil) as? NSParagraphStyle {
+            line -= max(ps.headIndent, ps.firstLineHeadIndent)
+            if ps.tailIndent < 0 { line += ps.tailIndent }
+        }
+        let size = cellSize()
+        return NSRect(x: 0, y: -Self.belowBaseline, width: min(size.width, max(Self.minWidth, line)), height: size.height)
     }
 }

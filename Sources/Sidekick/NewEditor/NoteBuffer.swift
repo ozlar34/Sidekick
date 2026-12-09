@@ -339,7 +339,8 @@ enum NoteBuffer {
                     storage.addAttribute(.backgroundColor, value: NSColor.quaternaryLabelColor, range: piece)
                 }
                 storage.addAttribute(.font, value: font, range: piece)
-                if style?.underline == true || style?.link != nil { storage.addAttribute(.underlineStyle, value: single, range: piece) }
+                // A link is known by its colour (the same as a pill and a found address); the underline is the user's mark only.
+                if style?.underline == true { storage.addAttribute(.underlineStyle, value: single, range: piece) }
                 if style?.strikethrough == true || checked { storage.addAttribute(.strikethroughStyle, value: single, range: piece) }
                 if style?.link != nil { storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: piece) }
             }

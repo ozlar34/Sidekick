@@ -8,7 +8,7 @@ A user types in the note editor, formats text with shortcuts or typed markdown, 
 - `edit-bold` ⌘B makes the next typed text (or the selection) bold; the same pattern covers ⌘I, ⌘U, ⌘⇧X (strikethrough), ⌘⌥C (inline code).
 - `edit-typed-bullet` typing `- ` at a line start turns the line into a bullet.
 - `edit-blocks` ⌘⇧8 bulleted list, ⌘⇧7 numbered list, ⌘⇧9 block quote, ⌘⇧L checklist, ⌘⌥1/2/3 headings, ⌘⌥0 body.
-- `edit-link` ⌘K starts a link edit.
+- `edit-link` ⌘K opens the link card (Text and Address fields; Open, Copy, Remove for a link that exists). A click on a pill shows the same card and leaves the focus in the note. A right-click on a link has Open, Copy, Edit and Remove. A web address pasted on selected text makes the text a link. A URL typed with no blank after it becomes a pill when the caret or the focus leaves it.
 - `edit-save` the file is saved after the 500 ms debounce, and untouched lines are byte for byte the old ones.
 - `edit-undo` ⌘Z / ⌘⇧Z undo and redo an edit.
 

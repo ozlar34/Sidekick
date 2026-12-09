@@ -119,6 +119,7 @@ extension NoteTextView {
 
     private func read(_ pboard: NSPasteboard) -> Bool {
         guard isEditable, let text = Self.plainText(from: pboard) else { return false }
+        if linkSelection(toPasted: text) { return true }
         return insertMarkdown(text, replacing: selectedRange()) != nil
     }
 
