@@ -139,6 +139,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             DispatchQueue.main.async { [weak self] in self?.publishFormatState() }
         }
         completeTypedURLAtCaret()
+        linkField?.dismiss()
         content.savedSelection = selectedRange()
         armedTyping = nil
         content.storage.delegate = nil
@@ -160,7 +161,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
 
     /// Replaces the whole note from markdown (reload). Not an undo step: history is cleared.
     func load(markdown: String) {
-        typedURLMayComplete = false
+        typedURLCaret = nil
+        linkField?.dismiss()
         content.reload(markdown: markdown)
         NoteTextEngine.setTailKind(content.tailKind, in: self)
         refreshNumberGutters(in: nil)
@@ -224,8 +226,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         super.didChangeText()
         let edited = pendingStyleRange
         dismissIdleLinkCard()
-        // Undo and redo give back what the user chose (Cmd+Z of a pill means "keep the characters").
-        typedURLMayComplete = edited != nil && undoManager?.isUndoing != true && undoManager?.isRedoing != true
+        // Only typing sets it again (after this call): undo, redo, a format command or a removed link never do.
+        typedURLCaret = nil
         normalizeStyle()
         content.storageDidChange()
         refreshNumberGutters(in: edited)
@@ -411,7 +413,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func deleteBackward(_ sender: Any?) {
         let sel = selectedRange()
         guard sel.length == 0, let (index, para) = paragraph(at: sel.location), sel.location == para.location else {
-            return super.deleteBackward(sender)
+            super.deleteBackward(sender)
+            if sel.length == 0, !hasMarkedText() { typedURLCaret = selectedRange().location }
+            return
         }
         let k = kind(of: para)
         if k == .divider, hasTerminator(para) { return removeDivider(para, caret: para.location) }   // caret on the rule's line
@@ -612,9 +616,11 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
 
     // MARK: A typed URL that the user leaves
 
-    /// True after the user changed characters: a bare URL at the caret is then one they are typing, and it becomes a
-    /// pill when the caret or the focus leaves it (a blank or Enter after it does the same at once).
-    var typedURLMayComplete = false
+    /// Where the caret was left by the last typed or backspaced character, until any other change of the text. A bare
+    /// URL that ends there is one the user is typing: it becomes a pill when the caret or the focus leaves it (a blank
+    /// or Enter after it does the same at once). Cmd+Z, a format command or a removed link never set it, so an address
+    /// that was made plain text on purpose stays plain text.
+    var typedURLCaret: Int?
 
     private func toggleCheckbox(at start: Int, checked: Bool) {
         let new = BlockKind.checklist(checked: !checked)
@@ -678,6 +684,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         let typedAttributes = typingAttributes
         super.insertText(string, replacementRange: replacementRange)
         guard !hasMarkedText() else { return }
+        if isPlainText, sel.length == 0 { typedURLCaret = selectedRange().location }
         if convertSlashDividerIfTyped() { return }
         // One typed character can complete a typed-markdown trigger (`- `, `**x**`, a bare URL, ...).
         if isPlainText, sel.length == 0, typed.count == 1, let ch = typed.first { applyTypedMarkdown(typed: ch, typedAttributes: typedAttributes) }

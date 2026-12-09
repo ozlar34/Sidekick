@@ -257,6 +257,38 @@ final class NewEditorTypedMarkdownTests: XCTestCase {
         XCTAssertEqual(t.markdown, "https://x.co/a\n")
     }
 
+    // Review findings: only typing marks a URL as "being typed"; other edits never bring a pill back.
+    func testARemovedLinkNeverBecomesAPillAgain() {
+        let h = NewEditorHost(markdown: "see https://x.co/a")
+        h.select(h.length)
+        h.textView.beginLinkEdit()
+        h.clearField()
+        h.pressInField(.enter)
+        XCTAssertEqual(h.string, "see https://x.co/a", "the address is plain text now")
+        h.press(.left)
+        h.press(.right)
+        h.press(.up)
+        XCTAssertEqual(h.string, "see https://x.co/a", "moving the caret away does not undo the removal")
+        // The same after Cmd+Z of a typed pill, when the caret is put at the end of the address again.
+        let u = NewEditorHost(markdown: "")
+        u.type("https://x.co/a ")
+        u.undo()
+        u.select(14)
+        u.press(.left)
+        XCTAssertEqual(u.string, "https://x.co/a ")
+    }
+
+    func testCmdKAtTheEndOfAURLBeingTypedEditsItsPill() {
+        let h = NewEditorHost(markdown: "")
+        h.type("https://x.co/a")
+        h.textView.beginLinkEdit()
+        XCTAssertEqual(h.string, "\u{FFFC}", "the URL is completed before the card opens")
+        XCTAssertEqual(h.textView.linkField?.stringValue, "https://x.co/a")
+        h.typeInField("https://x.co/b")
+        h.pressInField(.enter)
+        XCTAssertEqual(h.markdown, "https://x.co/b\n", "the edit made in the card is applied")
+    }
+
     func testPastedBareURLBecomesAPill() {
         let h = NewEditorHost(markdown: "a ")
         h.select(2)

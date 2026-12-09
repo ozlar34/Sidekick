@@ -214,6 +214,8 @@ extension NoteTextView {
             if !open.hasFocus { window?.makeFirstResponder(open.textField); open.textField.currentEditor()?.selectAll(nil) }
             return
         }
+        // A URL that is being typed becomes its pill first (the focus leaves the note), so the card is for the pill.
+        completeTypedURLAtCaret()
         if let target = linkTarget() { showLinkCard(for: target, focus: true) }
     }
 
@@ -337,10 +339,16 @@ extension NoteTextView {
         clipboard.setString(t.address, forType: .string)
     }
 
-    @objc func editContextLink(_ sender: Any?) { if let t = contextLinkTarget { showLinkCard(for: t, focus: true) } }
+    /// The link the menu was opened on, if the text still holds it there.
+    private func currentContextLink() -> LinkTarget? {
+        guard let t = contextLinkTarget, let now = linkTarget(atCharacter: t.range.location), now.range == t.range, now.address == t.address else { return nil }
+        return now
+    }
+
+    @objc func editContextLink(_ sender: Any?) { if let t = currentContextLink() { showLinkCard(for: t, focus: true) } }
 
     @objc func removeContextLink(_ sender: Any?) {
-        guard let t = contextLinkTarget, let mapped = applyLink("", text: nil, to: t, selection: selectedRange()) else { return }
+        guard let t = currentContextLink(), let mapped = applyLink("", text: nil, to: t, selection: selectedRange()) else { return }
         setSelectedRange(mapped)
     }
 

@@ -61,9 +61,9 @@ extension NoteTextView {
     /// the same text. Used when the caret or the focus leaves the URL with no blank or Enter typed after it: as plain
     /// text the file would hold it escaped (`https\://…`), and it would never become a pill.
     func completeTypedURL(at location: Int) {
-        guard typedURLMayComplete else { return }
-        typedURLMayComplete = false
-        guard isEditable, !hasMarkedText(), let (index, para) = paragraph(at: location), para.length > 0, let m = model(of: para),
+        guard typedURLCaret == location, !hasMarkedText() else { return }
+        typedURLCaret = nil
+        guard isEditable, let (index, para) = paragraph(at: location), para.length > 0, let m = model(of: para),
               let c = TypedMarkdown.convert(kind: m.kind, runs: m.runs, caret: runOffset(of: location, in: para), typed: "\n") else { return }
         let sel = selectedRange()
         let oldLength = (string as NSString).length, oldEnd = NSMaxRange(para)
@@ -73,7 +73,6 @@ extension NoteTextView {
         let delta = (string as NSString).length - oldLength
         let mapped = ends.map { p, offset in offset.map { para.location + bufferLength(of: $0, in: c.runs) } ?? (p > oldEnd ? p + delta : p) }
         setSelectedRange(NSRange(location: mapped[0], length: mapped[1] - mapped[0]))
-        typedURLMayComplete = false
     }
 
     func completeTypedURLAtCaret() {
