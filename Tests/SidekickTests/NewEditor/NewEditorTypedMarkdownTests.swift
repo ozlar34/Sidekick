@@ -196,6 +196,67 @@ final class NewEditorTypedMarkdownTests: XCTestCase {
         XCTAssertEqual(h.string, "https://example.com/a")
     }
 
+    // A URL typed without a blank or Enter after it was saved as literal text (`https\://…`) and never became a pill.
+    func testATypedURLIsCompletedWhenTheCaretLeavesIt() {
+        let h = NewEditorHost(markdown: "first\nlast line\n")
+        h.select(5)
+        h.type(" https://x.co/a")
+        XCTAssertEqual(h.string, "first https://x.co/a\nlast line\n", "still text while the caret is at its end")
+        h.press(.down)
+        XCTAssertEqual(h.string, "first \u{FFFC}\nlast line\n")
+        XCTAssertEqual(h.markdown, "first https://x.co/a\nlast line\n")
+        XCTAssertGreaterThan(h.location, 7, "the caret is on the line below")
+        h.undo()
+        XCTAssertEqual(h.string, "first https://x.co/a\nlast line\n", "one undo step of its own")
+        // Left from the end of the URL: the caret goes before the pill, as over any one character.
+        let l = NewEditorHost(markdown: "")
+        l.type("https://x.co/a")
+        l.press(.left)
+        XCTAssertEqual(l.string, "\u{FFFC}")
+        XCTAssertEqual(l.location, 0)
+    }
+
+    func testATypedURLIsCompletedAfterAClickElsewhereAndTheSelectionKeepsItsText() {
+        let h = NewEditorHost(markdown: "\nlast line\n")
+        h.select(0)
+        h.type("https://x.co/a")
+        h.textView.setSelectedRange(NSRange(location: 20, length: 4))
+        h.textView.completeTypedURL(at: 14)
+        XCTAssertEqual(h.string, "\u{FFFC}\nlast line\n")
+        XCTAssertEqual(h.textView.selectedRange(), NSRange(location: 7, length: 4), "the selection moves with the text")
+    }
+
+    func testATypedURLIsCompletedWhenTheEditorLosesTheFocusOrShowsAnotherNote() {
+        let h = NewEditorHost(markdown: "")
+        h.type("https://x.co/a")
+        h.window.makeFirstResponder(nil)
+        XCTAssertEqual(h.markdown, "https://x.co/a\n")
+        XCTAssertEqual(h.string, "\u{FFFC}")
+        let first = NewEditorHost(markdown: "")
+        first.type("https://x.co/b")
+        let content = first.textView.content
+        first.textView.attach(NoteContent(markdown: "other\n"))
+        XCTAssertEqual(content.markdown, "https://x.co/b\n")
+    }
+
+    func testAURLMadeLiteralByUndoStaysLiteralWhenTheCaretLeaves() {
+        let h = NewEditorHost(markdown: "")
+        h.type("https://x.co/a ")
+        h.undo()
+        XCTAssertEqual(h.string, "https://x.co/a ")
+        h.press(.backspace)
+        h.undo()
+        h.press(.left)
+        h.press(.left)
+        XCTAssertEqual(h.string, "https://x.co/a ", "Cmd+Z said: keep the characters")
+        let t = NewEditorHost(markdown: "")
+        t.type("https://x.co/ab")
+        t.press(.backspace)
+        t.press(.left)
+        XCTAssertEqual(t.string, "\u{FFFC}", "an address the user is still typing is completed after an edit of it too")
+        XCTAssertEqual(t.markdown, "https://x.co/a\n")
+    }
+
     func testPastedBareURLBecomesAPill() {
         let h = NewEditorHost(markdown: "a ")
         h.select(2)

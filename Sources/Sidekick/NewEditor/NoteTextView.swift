@@ -138,6 +138,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             formatStateSuspended = false
             DispatchQueue.main.async { [weak self] in self?.publishFormatState() }
         }
+        completeTypedURLAtCaret()
         content.savedSelection = selectedRange()
         armedTyping = nil
         content.storage.delegate = nil
@@ -159,6 +160,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
 
     /// Replaces the whole note from markdown (reload). Not an undo step: history is cleared.
     func load(markdown: String) {
+        typedURLMayComplete = false
         content.reload(markdown: markdown)
         NoteTextEngine.setTailKind(content.tailKind, in: self)
         refreshNumberGutters(in: nil)
@@ -221,6 +223,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func didChangeText() {
         super.didChangeText()
         let edited = pendingStyleRange
+        // Undo and redo give back what the user chose (Cmd+Z of a pill means "keep the characters").
+        typedURLMayComplete = edited != nil && undoManager?.isUndoing != true && undoManager?.isRedoing != true
         normalizeStyle()
         content.storageDidChange()
         refreshNumberGutters(in: edited)
@@ -520,11 +524,17 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     /// Command down or up. `flagsChanged` reaches only the first responder, and the note text is not always it (the
     /// title field, the sidebar), so a monitor sees every modifier change in the app instead.
     private var modifierMonitor: Any?
+    private var resignKeyObserver: NSObjectProtocol?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if let m = modifierMonitor { NSEvent.removeMonitor(m); modifierMonitor = nil }
-        guard newWindow != nil else { return }
+        if let o = resignKeyObserver { NotificationCenter.default.removeObserver(o); resignKeyObserver = nil }
+        guard let newWindow else { return }
+        // The panel hides without a change of first responder: the note is saved then, so the URL is completed first.
+        resignKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: newWindow, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.completeTypedURLAtCaret() }
+        }
         modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.modifiersChanged(event)
             return event
@@ -590,7 +600,33 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             toggleCheckbox(at: hit.start, checked: hit.checked)
             return
         }
+        let before = selectedRange()
         super.mouseDown(with: event)
+        // After the click, so that the text under the pointer does not move while the click is read.
+        if before.length == 0, selectedRange() != before { completeTypedURL(at: before.location) }
+    }
+
+    // MARK: A typed URL that the user leaves
+
+    /// True after the user changed characters: a bare URL at the caret is then one they are typing, and it becomes a
+    /// pill when the caret or the focus leaves it (a blank or Enter after it does the same at once).
+    var typedURLMayComplete = false
+
+    func completeTypedURLAtCaret() {
+        let sel = selectedRange()
+        if sel.length == 0 { completeTypedURL(at: sel.location) }
+    }
+
+    /// The keys that move the caret come through here.
+    override func doCommand(by selector: Selector) {
+        let name = NSStringFromSelector(selector)
+        if name.hasPrefix("move") || name.hasPrefix("page") { completeTypedURLAtCaret() }
+        super.doCommand(by: selector)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        completeTypedURLAtCaret()
+        return super.resignFirstResponder()
     }
 
     private func toggleCheckbox(at start: Int, checked: Bool) {

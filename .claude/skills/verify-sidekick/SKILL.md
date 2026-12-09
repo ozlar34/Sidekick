@@ -105,6 +105,7 @@ Stops the pid that `launch` recorded (only if it still runs the scratch bundle; 
 - The welcome window ("Welcome to Sidekick") shows on launch when the debug preferences have none of `firstRunSeen`, `panelWidth`, `lastSelectedNoteFilename`. To force it: `defaults delete com.oguzoral.SidekickDebug firstRunSeen` (same for the other two keys), then `launch`. This also re-runs the one-time file migration, on the copy.
 - Do not change **Notes Folder** in the debug copy's Settings: that key lives in a suite shared with the installed app (`com.oguzoral.Sidekick.shared`) and would move the real app's folder. Do not toggle launch at login there either.
 - The debug copy registers a global hotkey too, possibly the same one as the installed app. Use `/summon`, not the hotkey.
+- Redo is `sk.call("POST", "/key", {"chars": "Z", "mods": ["cmd", "shift"]})`, with a capital `Z`. `skv.key("z", "cmd", "shift")` matches Undo (⌘Z) in the menu, so it undoes a second time and looks like a redo that deletes text.
 - Delete moves the file to the system Trash. Undo it (`skv.key("z", "cmd")` right after) or expect a file of the copy in `~/.Trash`.
 - `--debug-port 0` is rejected. NSLog lines of the bundle launch do not reach `log show`: to read them run `.build/debug/Sidekick --debug-port 4567 --debug-notes-folder <scratch folder> 2>&1 | tee log.txt` (then stop that process by its pid).
 - `swift test` covers the note document, editor, open note and store without a screen. This skill proves the assembled app; it does not replace the tests.

@@ -57,6 +57,25 @@ extension NoteTextView {
         splitUndoGroup()
     }
 
+    /// Makes the bare URL at `location` a pill (its own undo step) if the user is typing it, and keeps the selection on
+    /// the same text. Used when the caret or the focus leaves the URL with no blank or Enter typed after it: as plain
+    /// text the file would hold it escaped (`https\://…`), and it would never become a pill.
+    func completeTypedURL(at location: Int) {
+        guard typedURLMayComplete else { return }
+        typedURLMayComplete = false
+        guard isEditable, !hasMarkedText(), let (index, para) = paragraph(at: location), para.length > 0, let m = model(of: para),
+              let c = TypedMarkdown.convert(kind: m.kind, runs: m.runs, caret: runOffset(of: location, in: para), typed: "\n") else { return }
+        let sel = selectedRange()
+        let oldLength = (string as NSString).length, oldEnd = NSMaxRange(para)
+        // A selection end in the paragraph is kept as an offset in its visible text; one behind it moves with the length.
+        let ends = [sel.location, NSMaxRange(sel)].map { p in (p, p >= para.location && p <= oldEnd ? runOffset(of: p, in: para) : nil) }
+        apply(c, to: para, index: index, typedAttributes: typingAttributes)
+        let delta = (string as NSString).length - oldLength
+        let mapped = ends.map { p, offset in offset.map { para.location + bufferLength(of: $0, in: c.runs) } ?? (p > oldEnd ? p + delta : p) }
+        setSelectedRange(NSRange(location: mapped[0], length: mapped[1] - mapped[0]))
+        typedURLMayComplete = false
+    }
+
     /// Cmd+Z of a conversion puts the caret after the characters as typed. AppKit would select them (typing would then replace
     /// them), so the caret goes back through an undo action registered BEFORE the edit, which therefore runs after it.
     func registerCaretForUndo(at location: Int) {
