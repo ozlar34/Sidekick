@@ -33,5 +33,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 codesign --deep --force --sign - "$APP" 2>/dev/null || true
-pkill -x Sidekick 2>/dev/null || true; sleep 1
+# Stop only an earlier debug copy (matched by the scratch bundle's path), never the installed Sidekick.
+pkill -f "/sidekick-debug/SidekickDebug.app/Contents/MacOS/Sidekick" 2>/dev/null || true; sleep 1
 open -n "$APP" --args --debug-port "$PORT" --debug-notes-folder "$NOTES"
