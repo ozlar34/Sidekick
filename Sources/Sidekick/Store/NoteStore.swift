@@ -340,6 +340,9 @@ final class NoteStore: ObservableObject {
 
     func reload() async {
         _ = try? await serialized { await self.reloadImpl(changedFiles: nil) }
+        // Open notes follow the files too (Reload Notes after a change the watcher did not report). Outside the
+        // queue, as in `handleExternalChange`; a note whose file still holds its baseline does nothing.
+        for open in Array(openNotes.values) { await open.externalChange() }
     }
 
     /// `changedFiles` (from the watcher) limits which note files are read again; `nil` reads them all.

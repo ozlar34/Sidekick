@@ -295,6 +295,24 @@ final class SafeSavesTests: XCTestCase {
         XCTAssertEqual(env.store.notes.first { $0.id == notes[1].id }?.body, "beta\n")
     }
 
+    /// Reload Notes (⌘R) is the manual path for a change the watcher did not report (an in-place write raises no
+    /// folder event). An open note must follow it the same way: reload when clean, banner when it has unsaved edits.
+    func testReloadNotesReachesOpenNotes() async throws {
+        let (env, notes) = try await makeEnv(["alpha\n", "beta\n"])
+        let a = env.open(notes[0]), b = env.open(notes[1])
+        let ha = host(a), hb = host(b)
+        hb.type("mine ")                                  // b has unsaved edits
+        try Data("alpha changed\n".utf8).write(to: env.url(notes[0]))
+        try Data("beta changed\n".utf8).write(to: env.url(notes[1]))
+
+        await env.store.reload()
+
+        XCTAssertEqual(ha.string, "alpha changed\n", "a clean open note shows the file's new text")
+        XCTAssertFalse(a.hasConflict)
+        XCTAssertTrue(b.hasConflict, "an open note with unsaved edits gets the banner, not a silent reload")
+        XCTAssertEqual(try String(contentsOf: env.url(notes[1]), encoding: .utf8), "beta changed\n", "the outside text is not overwritten")
+    }
+
     // MARK: 5. End to end with the real watcher
 
     /// The real FolderWatcher feeds the store: an outside write is reported per file and reaches the
