@@ -491,33 +491,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         NoteTextEngine.drawAsLinks(foundLinks.map(\.range), in: self)
     }
 
-    /// The address of the link, pill or found address at `point` (view coordinates).
-    func address(at point: NSPoint) -> String? {
-        if let a = NoteTextEngine.address(in: self, at: point) { return a }
-        guard let i = NoteTextEngine.characterIndex(in: self, at: point) else { return nil }
-        return foundLinks.first { NSLocationInRange(i, $0.range) }?.address
-    }
-
-    /// The full address shown when the pointer rests on a link, pill or found address at `point` (view coordinates).
-    func toolTip(at point: NSPoint) -> String? { address(at: point).map { $0 + Self.openHint } }
-
-    /// Second line of the tooltip: how the address is opened.
-    static let openHint = "\n⌘-click to open"
-
     /// The link that the context menu was opened on (its items act on it).
     var contextLinkTarget: LinkTarget?
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
-        if let menu { addLinkItems(to: menu, at: convert(event.locationInWindow, from: nil)) }
-        return menu
-    }
-
-    /// Pointing hand over a link, pill or found address while Command is down (Cmd+click opens it); nil (the text
-    /// cursor's default) everywhere else.
-    func cursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor? {
-        modifiers.contains(.command) && address(at: point) != nil ? .pointingHand : nil
-    }
 
     // NSTextView puts the I-beam back on every mouse move, so cursor rects never show the hand. The view sets the cursor
     // itself instead: on a mouse move, when Command goes down or up, and when the pointer enters.
@@ -640,23 +615,6 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     /// True after the user changed characters: a bare URL at the caret is then one they are typing, and it becomes a
     /// pill when the caret or the focus leaves it (a blank or Enter after it does the same at once).
     var typedURLMayComplete = false
-
-    func completeTypedURLAtCaret() {
-        let sel = selectedRange()
-        if sel.length == 0 { completeTypedURL(at: sel.location) }
-    }
-
-    /// The keys that move the caret come through here.
-    override func doCommand(by selector: Selector) {
-        let name = NSStringFromSelector(selector)
-        if name.hasPrefix("move") || name.hasPrefix("page") { completeTypedURLAtCaret() }
-        super.doCommand(by: selector)
-    }
-
-    override func resignFirstResponder() -> Bool {
-        completeTypedURLAtCaret()
-        return super.resignFirstResponder()
-    }
 
     private func toggleCheckbox(at start: Int, checked: Bool) {
         let new = BlockKind.checklist(checked: !checked)

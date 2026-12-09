@@ -285,7 +285,34 @@ extension NoteTextView {
         return NSPoint(x: x, y: y)
     }
 
+    // MARK: Under the pointer
+
+    /// The address of the link, pill or found address at `point` (view coordinates).
+    func address(at point: NSPoint) -> String? {
+        if let a = NoteTextEngine.address(in: self, at: point) { return a }
+        guard let i = NoteTextEngine.characterIndex(in: self, at: point) else { return nil }
+        return foundLinks.first { NSLocationInRange(i, $0.range) }?.address
+    }
+
+    /// The full address shown when the pointer rests on a link, pill or found address at `point` (view coordinates).
+    func toolTip(at point: NSPoint) -> String? { address(at: point).map { $0 + Self.openHint } }
+
+    /// Second line of the tooltip: how the address is opened.
+    static let openHint = "\n⌘-click to open"
+
+    /// Pointing hand over a link, pill or found address while Command is down (Cmd+click opens it); nil (the text
+    /// cursor's default) everywhere else.
+    func cursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor? {
+        modifiers.contains(.command) && address(at: point) != nil ? .pointingHand : nil
+    }
+
     // MARK: Context menu
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        if let menu { addLinkItems(to: menu, at: convert(event.locationInWindow, from: nil)) }
+        return menu
+    }
 
     /// Open, Copy, Edit and Remove for the link, pill or address under a right-click, above the text view's own items.
     func addLinkItems(to menu: NSMenu, at point: NSPoint) {

@@ -76,6 +76,23 @@ extension NoteTextView {
         typedURLMayComplete = false
     }
 
+    func completeTypedURLAtCaret() {
+        let sel = selectedRange()
+        if sel.length == 0 { completeTypedURL(at: sel.location) }
+    }
+
+    /// The keys that move the caret come through here.
+    override func doCommand(by selector: Selector) {
+        let name = NSStringFromSelector(selector)
+        if name.hasPrefix("move") || name.hasPrefix("page") { completeTypedURLAtCaret() }
+        super.doCommand(by: selector)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        completeTypedURLAtCaret()
+        return super.resignFirstResponder()
+    }
+
     /// Cmd+Z of a conversion puts the caret after the characters as typed. AppKit would select them (typing would then replace
     /// them), so the caret goes back through an undo action registered BEFORE the edit, which therefore runs after it.
     func registerCaretForUndo(at location: Int) {
