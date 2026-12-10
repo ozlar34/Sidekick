@@ -119,7 +119,9 @@ extension NoteTextView {
     private func pasteFromClipboard() { _ = read(clipboard) }
 
     private func read(_ pboard: NSPasteboard) -> Bool {
-        guard isEditable, let text = Self.pastedText(from: pboard) else { return false }
+        // A code block or a table cell takes text literally: there the links would arrive as markdown source.
+        let literal = paragraph(at: selectedRange().location).map { kind(of: $0.range) == .fence || kind(of: $0.range) == .table } ?? false
+        guard isEditable, let text = literal ? Self.plainText(from: pboard) : Self.pastedText(from: pboard) else { return false }
         if linkSelection(toPasted: text) { return true }
         return insertMarkdown(text, replacing: selectedRange()) != nil
     }
@@ -132,10 +134,15 @@ extension NoteTextView {
     }
 
     /// What a paste inserts: the text of rich text that holds a web or mail link, with its links as note links (a
-    /// browser or a mail also puts the plain text on the board, which has lost them); else the plain text.
+    /// browser or a mail also puts the plain text on the board, which has lost them); else the plain text. The HTML
+    /// reader ends a paragraph with a line break; one that the plain text does not have is dropped, so that a sentence
+    /// pasted inside a line does not split it.
     static func pastedText(from pboard: NSPasteboard) -> String? {
-        guard let rich = NoteRichPaste.richText(from: pboard), let linked = NoteRichPaste.markdown(keepingLinksOf: rich) else {
+        guard let rich = NoteRichPaste.richText(from: pboard), var linked = NoteRichPaste.markdown(keepingLinksOf: rich) else {
             return plainText(from: pboard)
+        }
+        if let plain = pboard.string(forType: .string), plain.last?.isNewline != true {
+            while linked.last?.isNewline == true { linked.removeLast() }
         }
         return withoutObjectCharacter(linked)
     }

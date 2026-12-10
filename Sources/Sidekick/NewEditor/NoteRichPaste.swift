@@ -21,18 +21,21 @@ enum NoteRichPaste {
     }
 
     /// The text of `rich` with its kept links as note links; nil when it holds no link that is kept. The text outside
-    /// the links is as `rich.string` gives it (it is read as markdown, like any pasted text).
+    /// the links is as `rich.string` gives it (it is read as markdown, like any pasted text). The object character of a
+    /// text attachment (a linked image) is dropped: it is the buffer's pill.
     static func markdown(keepingLinksOf rich: NSAttributedString) -> String? {
         let ns = rich.string as NSString
         var out = "", linked = false
         rich.enumerateAttribute(.link, in: NSRange(location: 0, length: ns.length), options: []) { value, range, _ in
-            let text = ns.substring(with: range)
-            guard let address = address(of: value) else { out += text; return }
+            let text = ns.substring(with: range).replacingOccurrences(of: objectCharacter, with: "")
+            guard let address = address(of: value), let written = link(text, to: address) else { out += text; return }
             linked = true
-            out += link(text, to: address)
+            out += written
         }
         return linked ? out : nil
     }
+
+    private static let objectCharacter = "\u{FFFC}"
 
     /// The address of a `.link` value (a URL or a string) if its scheme is kept, as a note link keeps it.
     static func address(of value: Any?) -> String? {
@@ -43,15 +46,26 @@ enum NoteRichPaste {
     }
 
     /// `text` as a link to `address`, one link per line (a note link is one line); the blanks around a line stay outside
-    /// its link. A line that is the address itself is written bare, so it becomes a pill as a pasted address does (the
-    /// HTML reader adds a `/` to an address that ends at its host, so the text may lack that one).
-    private static func link(_ text: String, to address: String) -> String {
-        text.components(separatedBy: "\n").map { line in
+    /// its link. A line that is the address itself and reads back as one pill is written bare, so it becomes a pill as a
+    /// pasted address does (the HTML reader adds a `/` to an address that ends at its host, so the text may lack that
+    /// one). Nil when no line has text to carry the link.
+    private static func link(_ text: String, to address: String) -> String? {
+        var linked = false
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines).map { line in
             let core = line.trimmingCharacters(in: .whitespaces)
             guard !core.isEmpty, let at = line.range(of: core) else { return line }
-            let bare = core == address || core + "/" == address
+            linked = true
+            let bare = (core == address || core + "/" == address) && readsAsOnePill(core)
             let written = bare ? core : NoteDocument.markdown(kind: .paragraph, runs: [Run(core, link: address)])
             return line.replacingCharacters(in: at, with: written)
-        }.joined(separator: "\n")
+        }
+        return linked ? lines.joined(separator: "\n") : nil
+    }
+
+    /// Whether bare `text` reads back as one pill that holds all of it (the reader ends an address before `~`, `*` and
+    /// some trailing punctuation).
+    private static func readsAsOnePill(_ text: String) -> Bool {
+        let runs = NoteDocument(markdown: text).blocks.flatMap(\.runs)
+        return runs.count == 1 && runs[0].pill != nil && runs[0].text == text
     }
 }

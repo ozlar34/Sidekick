@@ -304,6 +304,38 @@ final class NewEditorClipboardTests: XCTestCase {
         XCTAssertFalse(h.textView.document.blocks.contains { $0.runs.contains { $0.link != nil } })
     }
 
+    func testPastedLinkedImageWithoutTextMakesNoLink() {
+        let rich = NSMutableAttributedString(string: "\u{FFFC}", attributes: [.link: URL(string: "https://x.co/i")!])
+        rich.append(NSAttributedString(string: " caption"))
+        XCTAssertNil(NoteRichPaste.markdown(keepingLinksOf: rich), "no text to carry the link: the plain text is pasted")
+    }
+
+    func testPastedAddressThatDoesNotReadBackAsOnePillStaysALink() {
+        let rich = NSAttributedString(string: "https://u.edu/~bob", attributes: [.link: "https://u.edu/~bob"])
+        let runs = NoteDocument(markdown: NoteRichPaste.markdown(keepingLinksOf: rich) ?? "").blocks.flatMap(\.runs)
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs.first.map { $0.link ?? ($0.pill != nil ? $0.text : nil) }, "https://u.edu/~bob", "the whole address, not a pill of part of it")
+    }
+
+    func testLinkTextWithCarriageReturnsIsOneLinkPerLine() {
+        let rich = NSAttributedString(string: "one\r\ntwo\rthree", attributes: [.link: URL(string: "https://a.b/c")!])
+        XCTAssertEqual(NoteRichPaste.markdown(keepingLinksOf: rich), "[one](https://a.b/c)\n[two](https://a.b/c)\n[three](https://a.b/c)")
+    }
+
+    func testRichLinkPastedInsideACodeBlockIsItsPlainText() {
+        let h = host("```\nx\n```\n")
+        h.select(1)
+        pasteHTML(h, ##"see <a href="https://x.co/a">here</a>"##, plain: "see here")
+        XCTAssertEqual(h.markdown, "```\nxsee here\n```\n")
+    }
+
+    func testRichLinkPastedInsideALineDoesNotSplitIt() {
+        let h = host("ab\n")
+        h.select(1)
+        pasteHTML(h, ##"<p>see <a href="https://x.co/a">here</a></p>"##, plain: "see here")
+        XCTAssertEqual(h.markdown, "asee [here](https://x.co/a)b\n", "the paragraph end of the HTML is not a line break of the paste")
+    }
+
     func testPastedLinkTextIsEscapedAndReadsBackEqual() {
         let h = host("")
         pasteHTML(h, #"<a href="https://a.b/x_(y)">[a] *b*</a><br><a href="https://a.b/2">two</a> lines"#, plain: "[a] *b*\ntwo lines")
