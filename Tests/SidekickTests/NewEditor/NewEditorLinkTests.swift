@@ -246,6 +246,39 @@ final class NewEditorLinkTests: XCTestCase {
         XCTAssertEqual(h.string, "read see \u{FFFC} now")
     }
 
+    func testABareAddressPastedOnSelectedTextMakesItALinkWithAScheme() {
+        for (pasted, address) in [("google.com", "https://google.com"), (" www.x.org/path\n", "https://www.x.org/path"),
+                                  ("melati.ge", "https://melati.ge"), ("a@b.co", "mailto:a@b.co")] {
+            let h = host("read the docs now")
+            select("the docs", in: h)
+            pasteboard.clearContents()
+            pasteboard.setString(pasted, forType: .string)
+            h.textView.paste(nil)
+            XCTAssertEqual(h.markdown, "read [the docs](\(address)) now", pasted)
+            XCTAssertEqual(h.textView.selectedRange(), NSRange(location: 13, length: 0), "the caret is after the link")
+            h.undo()
+            XCTAssertEqual(h.markdown, "read the docs now", "one undo step: \(pasted)")
+        }
+    }
+
+    func testAFileNameOrAWordPastedOnSelectedTextReplacesIt() {
+        for pasted in ["README.md", "hello", "main.py", "v1.2"] {
+            let h = host("read the docs now")
+            select("the docs", in: h)
+            pasteboard.clearContents()
+            pasteboard.setString(pasted, forType: .string)
+            h.textView.paste(nil)
+            XCTAssertEqual(h.markdown, "read \(pasted) now", pasted)
+        }
+        // Selected text that is an address itself is replaced, also one without a scheme.
+        let h = host("open x.org now")
+        select("x.org", in: h)
+        pasteboard.clearContents()
+        pasteboard.setString("google.com", forType: .string)
+        h.textView.paste(nil)
+        XCTAssertEqual(h.markdown, "open google.com now")
+    }
+
     func testTheContextMenuOfALinkHasItsActions() {
         let h = host("go [label](https://e.co/p) and google.com end")
         func titles(at text: String) -> [String] {

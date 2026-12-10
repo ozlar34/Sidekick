@@ -355,16 +355,15 @@ extension NoteTextView {
 
     // MARK: Paste on a selection
 
-    /// A web address pasted on selected text makes that text a link (the text stays). False when the paste is not that.
+    /// A web or mail address pasted on selected text makes that text a link (the text stays): the addresses
+    /// `NoteFoundLinks` finds in a note, also without a scheme (`google.com`, `www.x.org/p`, `a@b.co`), which get one
+    /// as a typed address does. A file name (`README.md`) or a word is not one. False when the paste is not that.
     func linkSelection(toPasted pasted: String) -> Bool {
-        let address = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = address.lowercased()
-        guard selectedRange().length > 0, lower.hasPrefix("http://") || lower.hasPrefix("https://"), address.count > 8,
-              address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+        guard selectedRange().length > 0, let address = Self.singleAddress(pasted),
               let target = linkTarget(), target.kind == .create else { return false }
         // Selected text that is an address itself is replaced, as any other text is.
-        let selected = (string as NSString).substring(with: target.range).trimmingCharacters(in: .whitespaces).lowercased()
-        guard !selected.hasPrefix("http://"), !selected.hasPrefix("https://") else { return false }
+        let selected = (string as NSString).substring(with: target.range).trimmingCharacters(in: .whitespaces)
+        guard Self.singleAddress(selected) == nil else { return false }
         guard let mapped = applyLink(address, text: nil, to: target, selection: selectedRange()) else { return false }
         setSelectedRange(NSRange(location: NSMaxRange(mapped), length: 0))
         return true
