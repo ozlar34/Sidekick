@@ -1,9 +1,10 @@
 import Foundation
 import NoteDocument
 
-/// Search across all notes. A note matches when every word of the query is in its title or its text; case and
-/// accents do not count. The text is what the editor shows, not the markdown: a link matches by its label, not its
-/// address, and markers such as `**` or `- [ ]` never match. Pure functions over the store's notes: no disk reads.
+/// Search across all notes. A note matches when every word of the query is in its title, its text or a link's
+/// address; case and accents do not count. The text is what the editor shows, not the markdown: a link shows its
+/// label, a pill its address, and markers such as `**`, `- [ ]` or `](` never match. A link's address is searched
+/// as a separate string, so a word never spans label and address. Pure functions over the store's notes: no disk reads.
 enum NoteSearch {
     private static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
 
@@ -17,7 +18,8 @@ enum NoteSearch {
         let terms = terms(query)
         guard !terms.isEmpty else { return notes }
         return notes.filter { note in
-            let text = visibleLines(of: note).joined(separator: "\n")
+            let lines = visibleLines(of: note)
+            let text = (lines.map(\.text) + lines.flatMap(\.addresses)).joined(separator: "\n")
             return terms.allSatisfy { contains(note.title, $0) || contains(text, $0) }
         }
     }
@@ -27,14 +29,25 @@ enum NoteSearch {
         matches(notes.filter(\.pinned) + notes.filter { !$0.pinned }, query: query)
     }
 
-    /// The first line of the note's text that holds a query word; nil when only the title matches. A match far into
-    /// the line starts the snippet a few words before it, after "…", so a one-line row still shows the match.
+    /// The first line of the note's text that holds a query word, in its text or in a link's address; nil when only
+    /// the title matches. When the line's text holds no query word, each link whose address holds one shows that
+    /// address in parentheses after its label: "see the repo (https://github.com/x)", and the match counts from the
+    /// start of that label. A match far into the line starts the snippet a few words before it, after "…", so a
+    /// one-line row still shows the match.
     static func snippet(for note: Note, query: String) -> String? {
         let terms = terms(query)
         guard !terms.isEmpty else { return nil }
-        for line in visibleLines(of: note) {
-            let hits = terms.compactMap { line.range(of: $0, options: options)?.lowerBound }
-            guard let hit = hits.min() else { continue }
+        for visible in visibleLines(of: note) {
+            let line: String, hit: String.Index
+            if let textHit = terms.compactMap({ visible.text.range(of: $0, options: options)?.lowerBound }).min() {
+                line = visible.text
+                hit = textHit
+            } else if let shown = visible.showingAddresses(matching: terms) {
+                line = shown.line
+                hit = shown.label
+            } else {
+                continue
+            }
             guard line.distance(from: line.startIndex, to: hit) > snippetLead else { return line }
             // Back up `snippetLead` characters, then forward to the start of a word.
             let back = line.index(hit, offsetBy: -snippetLead)
@@ -47,11 +60,46 @@ enum NoteSearch {
     /// How many characters of the line a snippet keeps before the match.
     private static let snippetLead = 16
 
-    /// The text of each block as the editor shows it, without empty lines.
-    private static func visibleLines(of note: Note) -> [String] {
+    /// One block as the editor shows it.
+    private struct VisibleLine {
+        let runs: [Run]
+        /// The block's text, trimmed.
+        var text: String { Self.trimmed(runs.map(\.text).joined()) }
+        /// The addresses of its links (not of its pills: a pill's text is its address).
+        var addresses: [String] { runs.compactMap { $0.pill == nil ? $0.link : nil } }
+
+        /// The text with each link whose address holds one of `terms` followed by " (address)", and where the
+        /// first such link's label starts; nil when no address holds a term. A label spread over several runs (part
+        /// of it bold) gets the address once, after its last run.
+        func showingAddresses(matching terms: [String]) -> (line: String, label: String.Index)? {
+            var out = ""
+            var label: Int?  // characters before the first matching label
+            var labelStart = 0
+            for (i, run) in runs.enumerated() {
+                let previous = i > 0 ? runs[i - 1] : nil
+                if run.link == nil || previous?.pill != nil || previous?.link != run.link { labelStart = out.count }
+                out += run.text
+                guard run.pill == nil, let address = run.link,
+                      terms.contains(where: { NoteSearch.contains(address, $0) }) else { continue }
+                let next = runs.indices.contains(i + 1) ? runs[i + 1] : nil
+                guard next?.pill != nil || next?.link != address else { continue }
+                out += " (\(address))"
+                if label == nil { label = labelStart }
+            }
+            guard let label else { return nil }
+            let line = Self.trimmed(out)
+            let lead = out.prefix { $0.isWhitespace || $0.isNewline }.count
+            return (line, line.index(line.startIndex, offsetBy: max(0, label - lead)))
+        }
+
+        private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// Each block as the editor shows it, without empty lines.
+    private static func visibleLines(of note: Note) -> [VisibleLine] {
         NoteDocument(markdown: note.body).blocks
-            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .map { VisibleLine(runs: $0.runs) }
+            .filter { !$0.text.isEmpty }
     }
 
     private static func contains(_ text: String, _ term: String) -> Bool {

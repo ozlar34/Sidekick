@@ -44,11 +44,35 @@ final class NoteSearchTests: XCTestCase {
         XCTAssertEqual(NoteSearch.snippet(for: long, query: "needle"), "…ten eleven needle here.")
     }
 
-    /// Search sees the text the editor shows: a link's label, not its address; no markdown markers.
+    /// Search sees the text the editor shows, not markdown: a link shows its label; no markers match.
     func testMatchesShownTextNotMarkdown() {
         let linked = note("Linked", "- [ ] check **the** [docs](https://example.com/guide)\n")
         XCTAssertEqual(NoteSearch.snippet(for: linked, query: "docs"), "check the docs")
-        XCTAssertEqual(NoteSearch.matches([linked], query: "example"), [], "a link's address is not shown, so it does not match")
-        XCTAssertEqual(NoteSearch.matches([linked], query: "**"), [])
+        for syntax in ["**", "[docs]", "](", "- [ ]", "(https"] {
+            XCTAssertEqual(NoteSearch.matches([linked], query: syntax), [], syntax)
+        }
+    }
+
+    /// A link also matches by its address. A snippet whose match is only in an address shows that address in
+    /// parentheses after the link's label, and the snippet's lead counts from that label.
+    func testLinkMatchesByAddress() {
+        let repo = note("Code", "Intro line.\nsee the [repo](https://github.com/x) for **details**\n")
+        XCTAssertEqual(NoteSearch.matches([repo, groceries], query: "github").map(\.title), ["Code"])
+        XCTAssertEqual(NoteSearch.matches([repo], query: "repo github"), [repo], "label and address words together")
+        XCTAssertEqual(NoteSearch.snippet(for: repo, query: "github"), "see the repo (https://github.com/x) for details")
+        XCTAssertEqual(NoteSearch.snippet(for: repo, query: "repo"), "see the repo for details", "a label match shows no address")
+        XCTAssertEqual(NoteSearch.snippet(for: repo, query: "for github"), "see the repo for details",
+                       "a shown match wins: the address is not added")
+    }
+
+    func testAddressSnippetKeepsOnlyTheMatchingLinkAndStartsNearIt() {
+        let two = note("Two", "Links one two three four five: [a](https://a.example) and [**b**c](https://github.com/b)\n")
+        XCTAssertEqual(NoteSearch.snippet(for: two, query: "github"), "…five: a and bc (https://github.com/b)")
+    }
+
+    func testPillMatchesByAddress() {
+        let pill = note("Pill", "https://github.com/y\nsee [https://gitlab.com/z](https://gitlab.com/z)\n")
+        XCTAssertEqual(NoteSearch.snippet(for: pill, query: "github"), "https://github.com/y")
+        XCTAssertEqual(NoteSearch.snippet(for: pill, query: "gitlab"), "see https://gitlab.com/z", "a pill shows its address once")
     }
 }
