@@ -260,6 +260,17 @@ final class NewEditorListsTests: XCTestCase {
         return boxes.indices.contains(index) ? boxes[index].rect : NSRect(x: -100, y: -100, width: 1, height: 1)   // off the view: the click does nothing
     }
 
+    /// An empty checklist item at the end of the note has no glyph; its box must sit where the box of an item with text sits.
+    func testBoxOfAnEmptyLastItemSitsAtTheHeightOfAnItemWithText() {
+        let empty = box(NewEditorHost(markdown: "- [ ] "))
+        let typed = box(NewEditorHost(markdown: "- [ ] a"))
+        XCTAssertEqual(empty.minY, typed.minY, accuracy: 0.01)
+        // The same for an empty item that has a line after it (its line holds only the line break).
+        let emptyMiddle = box(NewEditorHost(markdown: "- [ ] \n\ny"))
+        let typedMiddle = box(NewEditorHost(markdown: "- [ ] a\n\ny"))
+        XCTAssertEqual(emptyMiddle.minY, typedMiddle.minY, accuracy: 0.01)
+    }
+
     private func changedBytes(_ a: String, _ b: String) -> Int {
         zip(Array(a.utf8), Array(b.utf8)).filter { $0 != $1 }.count + abs(a.utf8.count - b.utf8.count)
     }

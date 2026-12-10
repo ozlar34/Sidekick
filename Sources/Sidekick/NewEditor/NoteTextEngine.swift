@@ -221,9 +221,13 @@ final class NoteLayoutManager: NSLayoutManager {
 
     /// Baseline of the first line of a paragraph with a 20 pt line box and 15 pt body font.
     private func baseline(ofLineAt frag: NSRect, glyph: Int?) -> CGFloat {
-        if let g = glyph, g < numberOfGlyphs { return frag.minY + location(forGlyphAt: g).y }
+        // A line with text: where AppKit put its first glyph.
+        if let g = glyph, g < numberOfGlyphs, let ns = textStorage?.string as NSString?,
+           ns.character(at: characterIndexForGlyph(at: g)) != 0x0A { return frag.minY + location(forGlyphAt: g).y }
+        // An empty line (only its line break, or no glyph at all in the last paragraph): AppKit gives no usable
+        // glyph position, so this is where the baseline of text in the 20 pt line box would be.
         let f = NoteBuffer.numberFont
-        return frag.minY + (frag.height - (f.ascender - f.descender)) / 2 + f.ascender
+        return frag.minY + 20 - (defaultLineHeight(for: f) - defaultBaselineOffset(for: f))
     }
 
     /// Text indent of the empty last paragraph.
