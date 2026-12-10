@@ -16,11 +16,11 @@ if [ -z "$APP_DIR" ]; then
 fi
 shift
 
-ARCH_FLAGS=()
+UNIVERSAL=0
 VERSION="1.0"
 while [ $# -gt 0 ]; do
     case "$1" in
-        --universal) ARCH_FLAGS=(--arch arm64 --arch x86_64) ;;
+        --universal) UNIVERSAL=1 ;;
         --version) VERSION="$2"; shift ;;
         *) echo "unknown option: $1"; exit 1 ;;
     esac
@@ -30,10 +30,22 @@ done
 cd "$(dirname "$0")/.."
 
 echo "Building Sidekick..."
-swift build -c release $ARCH_FLAGS 2>&1
-
-BIN_DIR="$(swift build -c release $ARCH_FLAGS --show-bin-path)"
-BINARY="$BIN_DIR/Sidekick"
+if [ "$UNIVERSAL" = 1 ]; then
+    # One build per architecture, then lipo. A single multi-arch build (--arch arm64 --arch x86_64)
+    # goes through another build system, which fails on the KeyboardShortcuts package.
+    SLICES=()
+    for TRIPLE in arm64-apple-macosx x86_64-apple-macosx; do
+        swift build -c release --triple "$TRIPLE" 2>&1
+        SLICES+=("$(swift build -c release --triple "$TRIPLE" --show-bin-path)")
+    done
+    BIN_DIR="${SLICES[1]}"
+    BINARY="$(mktemp -d)/Sidekick"
+    lipo -create "${SLICES[1]}/Sidekick" "${SLICES[2]}/Sidekick" -output "$BINARY"
+else
+    swift build -c release 2>&1
+    BIN_DIR="$(swift build -c release --show-bin-path)"
+    BINARY="$BIN_DIR/Sidekick"
+fi
 
 if [ ! -f "$BINARY" ]; then
     echo "Build failed — binary not found at $BINARY"
