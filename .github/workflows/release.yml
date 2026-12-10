@@ -1,0 +1,26 @@
+# Job "release": a pushed tag v<x.y.z> builds the universal Sidekick.app on a macOS runner
+# (it has full Xcode; Command Line Tools alone lack the SwiftUI macro plugins a release build needs)
+# and publishes dist/Sidekick-<x.y.z>.zip as the GitHub Release for that tag.
+#
+#   git tag v1.5.1 && git push origin v1.5.1
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and zip
+        run: Scripts/package.sh "${GITHUB_REF_NAME#v}"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dist/Sidekick-${GITHUB_REF_NAME#v}.zip" --title "Sidekick ${GITHUB_REF_NAME#v}" --generate-notes
