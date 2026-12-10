@@ -227,14 +227,15 @@ extension NoteTextView {
         let saved = selectedRange()
         let opened = (content: content, text: string)
         let text: String?
+        var address = target.address
         var actions: [NoteLinkFieldView.Action] = [.open, .copy, .remove]
         switch target.kind {
-        case .create: text = nil; actions = []
+        case .create: text = nil; actions = []; address = clipboardAddress ?? ""
         case .pill: text = ""
         case .link: text = (string as NSString).substring(with: target.range)
         case .found: text = (string as NSString).substring(with: target.range); actions = [.open, .copy]
         }
-        let field = NoteLinkFieldView(address: target.address, text: text, actions: actions, width: max(180, bounds.width - 16))
+        let field = NoteLinkFieldView(address: address, text: text, actions: actions, width: max(180, bounds.width - 16))
         field.frame.origin = linkFieldOrigin(for: target.range, size: field.frame.size)
         addSubview(field)
         scrollToVisible(field.frame)
@@ -370,6 +371,18 @@ extension NoteTextView {
     }
 
     // MARK: The address
+
+    /// The clipboard's text when it is one web or mail address and nothing else, trimmed: what the Address field of a
+    /// new link starts with. The same addresses as `NoteFoundLinks` finds in a note.
+    var clipboardAddress: String? { Self.singleAddress(clipboard.string(forType: .string) ?? "") }
+
+    static func singleAddress(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
+        let found = NoteFoundLinks.find(in: NSAttributedString(string: t))
+        guard found.count == 1, found[0].range == NSRange(location: 0, length: (t as NSString).length) else { return nil }
+        return t
+    }
 
     /// The address a typed one stands for: trimmed and made safe for the file, and with `https://` (or `mailto:` for a
     /// mail address) when it names no scheme, so that it opens. Empty = no address.

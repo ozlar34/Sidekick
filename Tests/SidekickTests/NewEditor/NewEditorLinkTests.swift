@@ -602,6 +602,62 @@ final class NewEditorLinkTests: XCTestCase {
             XCTAssertEqual(h.textView.undoManager?.canUndo, false, "seed \(seed): one step")
         }
     }
+
+    // MARK: Cmd+K takes the address from the clipboard
+
+    private func copy(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    func testANewLinkStartsWithTheAddressOnTheClipboardSelectedAndReturnCommitsIt() {
+        let h = host("hello world")
+        copy(" https://example.com/a\n")
+        select("hello", in: h)
+        let field = cmdK(h)
+        XCTAssertEqual(field?.stringValue, "https://example.com/a", "the address on the clipboard, trimmed")
+        XCTAssertEqual(field?.textField.currentEditor()?.selectedRange, NSRange(location: 0, length: 21), "all of it is selected")
+        h.pressInField(.enter)
+        XCTAssertEqual(h.markdown, "[hello](https://example.com/a) world")
+        h.undo()
+        XCTAssertEqual(h.markdown, "hello world", "one undo step")
+    }
+
+    func testAnAddressWithoutASchemeOnTheClipboardGetsOneOnCommit() {
+        for (copied, written) in [("www.example.org/p", "https://www.example.org/p"), ("melati.ge", "https://melati.ge"),
+                                  ("a@b.co", "mailto:a@b.co"), ("mailto:a@b.co", "mailto:a@b.co")] {
+            let h = host("hello world")
+            copy(copied)
+            select("hello", in: h)
+            XCTAssertEqual(cmdK(h)?.stringValue, copied)
+            h.pressInField(.enter)
+            XCTAssertEqual(h.markdown, "[hello](\(written)) world", copied)
+        }
+    }
+
+    func testClipboardTextThatIsNotOneAddressLeavesTheFieldEmpty() {
+        for copied in ["plain words", "see https://e.co/docs", "https://a.co https://b.co", "README.md", "ftp://x.example/f", ""] {
+            let h = host("hello world")
+            copy(copied)
+            select("hello", in: h)
+            XCTAssertEqual(cmdK(h)?.stringValue, "", copied)
+            h.pressInField(.escape)
+        }
+    }
+
+    func testAnExistingLinkOrPillKeepsItsOwnAddress() {
+        copy("https://clipboard.example")
+        let h = host("go [label](https://old.example/p) and https://a.example/q end")
+        h.select(NSString(string: h.string).range(of: "bel").location)
+        XCTAssertEqual(cmdK(h)?.stringValue, "https://old.example/p")
+        h.pressInField(.escape)
+        h.select(NSString(string: h.string).range(of: "\u{FFFC}").location)
+        XCTAssertEqual(cmdK(h)?.stringValue, "https://a.example/q")
+        h.pressInField(.escape)
+        let f = host("see google.com now")
+        f.select(NSString(string: f.string).range(of: "goo").location)
+        XCTAssertEqual(cmdK(f)?.stringValue, "https://google.com", "a found address keeps its own")
+    }
 }
 
 // MARK: Driving the field with real key events
