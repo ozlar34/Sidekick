@@ -192,6 +192,14 @@ enum NoteTextEngine {
         }
     }
 
+    /// Draws the marker of the empty last paragraph. The text view calls it on every redraw (see
+    /// `NoteTextView.draw(_:)`).
+    static func drawTailMarker(in tv: NSTextView) {
+        guard let lm = tv.layoutManager as? NoteLayoutManager, let m = lm.markers(in: NSRange(location: 0, length: 0)).last,
+              m.start == tv.textStorage?.length else { return }
+        lm.draw(m, at: tv.textContainerOrigin)
+    }
+
     /// Start of the paragraph whose drawn checkbox contains `point` (view coordinates), if any.
     static func checkbox(in tv: NSTextView, at point: NSPoint) -> (start: Int, checked: Bool)? {
         for m in markers(in: tv) {
@@ -284,39 +292,52 @@ final class NoteLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         drawCodeAndTables(forGlyphRange: glyphsToShow, at: origin)
-        for m in markers(in: glyphsToShow) {
-            let rect = m.rect.offsetBy(dx: origin.x, dy: origin.y)
-            switch m.shape {
-            case .bullet:
-                ("\u{2022}" as NSString).draw(at: rect.origin, withAttributes: [.font: Self.markerFont, .foregroundColor: NSColor.textColor])
-            case .number(let text):
-                (text as NSString).draw(at: rect.origin, withAttributes: [.font: NoteBuffer.numberFont, .foregroundColor: NSColor.secondaryLabelColor])
-            case .divider:
-                NSColor.tertiaryLabelColor.setFill()
-                rect.fill()
-            case .checkbox(let checked):
-                NSGraphicsContext.current?.saveGraphicsState()
-                let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
-                path.lineWidth = 1
-                if checked {
-                    NSColor.secondaryLabelColor.withAlphaComponent(0.15).setFill()
-                    path.fill()
-                    NSColor.separatorColor.setStroke()
-                    path.stroke()
-                    let check = NSBezierPath()
-                    check.move(to: NSPoint(x: rect.minX + 2, y: rect.minY + 5))
-                    check.line(to: NSPoint(x: rect.minX + 4, y: rect.minY + 8))
-                    check.line(to: NSPoint(x: rect.minX + 9, y: rect.minY + 2))
-                    check.lineWidth = 1.5
-                    NSColor.textColor.setStroke()
-                    check.stroke()
-                } else {
-                    NSColor.secondaryLabelColor.setStroke()   // an empty box must read as something to click
-                    path.stroke()
-                }
-                NSGraphicsContext.current?.restoreGraphicsState()
+        // Not the marker of the empty last paragraph: that line has no glyph, so a redraw of it alone never comes
+        // here (the box would go away). The text view draws that one.
+        for m in markers(in: glyphsToShow) where m.start < (textStorage?.length ?? 0) { draw(m, at: origin) }
+    }
+
+    func draw(_ m: NoteTextEngine.Marker, at origin: NSPoint) {
+        let rect = m.rect.offsetBy(dx: origin.x, dy: origin.y)
+        switch m.shape {
+        case .bullet:
+            ("\u{2022}" as NSString).draw(at: rect.origin, withAttributes: [.font: Self.markerFont, .foregroundColor: NSColor.textColor])
+        case .number(let text):
+            (text as NSString).draw(at: rect.origin, withAttributes: [.font: NoteBuffer.numberFont, .foregroundColor: NSColor.secondaryLabelColor])
+        case .divider:
+            NSColor.tertiaryLabelColor.setFill()
+            rect.fill()
+        case .checkbox(let checked):
+            NSGraphicsContext.current?.saveGraphicsState()
+            let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
+            path.lineWidth = 1
+            if checked {
+                NSColor.secondaryLabelColor.withAlphaComponent(0.15).setFill()
+                path.fill()
+                NSColor.separatorColor.setStroke()
+                path.stroke()
+                let check = NSBezierPath()
+                check.move(to: NSPoint(x: rect.minX + 2, y: rect.minY + 5))
+                check.line(to: NSPoint(x: rect.minX + 4, y: rect.minY + 8))
+                check.line(to: NSPoint(x: rect.minX + 9, y: rect.minY + 2))
+                check.lineWidth = 1.5
+                NSColor.textColor.setStroke()
+                check.stroke()
+            } else {
+                NSColor.secondaryLabelColor.setStroke()   // an empty box must read as something to click
+                path.stroke()
             }
+            NSGraphicsContext.current?.restoreGraphicsState()
         }
+    }
+}
+
+extension NoteTextView {
+    /// The marker of the empty last paragraph (bullet, number, checkbox) is drawn here: its line has no glyph, and
+    /// AppKit asks the layout manager to draw only where glyphs are. After `super`, because the layout is current then.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        NoteTextEngine.drawTailMarker(in: self)
     }
 }
 

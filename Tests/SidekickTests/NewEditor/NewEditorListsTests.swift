@@ -352,6 +352,21 @@ final class NewEditorListsTests: XCTestCase {
         }
     }
 
+    /// The empty last line has no glyph. A redraw of that line alone (arrow Down at the end of the note causes one)
+    /// must still draw its marker: the box went away, although the note still held the item.
+    func testARedrawOfOnlyTheEmptyLastLineDrawsItsMarker() {
+        for source in ["a\n- [ ] ", "a\n- ", "a\n1. "] {
+            let h = NewEditorHost(markdown: source)
+            guard let marker = NoteTextEngine.markers(in: h.textView).last, marker.start == h.length else { return XCTFail("no marker: \(source)") }
+            let line = marker.rect.insetBy(dx: -2, dy: -2)
+            guard let rep = h.textView.bitmapImageRepForCachingDisplay(in: line) else { return XCTFail("no bitmap") }
+            h.textView.cacheDisplay(in: line, to: rep)
+            let background = rep.colorAt(x: 0, y: 0)
+            let drawn = (0..<rep.pixelsHigh).contains { y in (0..<rep.pixelsWide).contains { x in rep.colorAt(x: x, y: y) != background } }
+            XCTAssertTrue(drawn, "marker of the empty last line: \(source)")
+        }
+    }
+
     func testBackspaceOnTheEmptyLastItemClearsItThenJoins() {
         let h = NewEditorHost(markdown: "- [ ] a\n- [ ] ")
         h.select(h.length)
