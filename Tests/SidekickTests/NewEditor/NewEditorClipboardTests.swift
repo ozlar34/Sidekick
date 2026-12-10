@@ -223,30 +223,93 @@ final class NewEditorClipboardTests: XCTestCase {
         XCTAssertEqual(h.markdown, source)
     }
 
-    func testRichTextIsReducedToPlainText() {
+    func testRichTextIsReducedToPlainTextAndItsLinks() {
         let attributed = NSMutableAttributedString(string: "Hello ", attributes: [.font: NSFont.systemFont(ofSize: 20)])
         attributed.append(NSAttributedString(string: "world", attributes: [.font: NSFontManager.shared.convert(NSFont.systemFont(ofSize: 14), toHaveTrait: .boldFontMask),
-                                                                           .underlineStyle: 1, .link: URL(string: "http://a.b")!]))
+                                                                           .underlineStyle: 1, .link: URL(string: "http://a.b/c")!]))
         let full = NSRange(location: 0, length: attributed.length)
         // RTF only
         let rtf = host("")
         rtf.textView.clipboard.setData(attributed.rtf(from: full, documentAttributes: [:]), forType: .rtf)
         rtf.textView.paste(nil)
-        XCTAssertEqual(rtf.markdown, "Hello world\n", "a new note's last line gets the line ending")
-        XCTAssertEqual(rtf.textView.document.blocks.first?.runs.count, 1, "no marks")
+        XCTAssertEqual(rtf.markdown, "Hello [world](http://a.b/c)\n", "a new note's last line gets the line ending")
+        XCTAssertEqual(rtf.textView.document.blocks.first?.runs.map(\.link), [nil, "http://a.b/c"], "no marks but the link")
         // HTML only
         let html = host("")
         let data = try? attributed.data(from: full, documentAttributes: [.documentType: NSAttributedString.DocumentType.html])
         html.textView.clipboard.setData(data, forType: .html)
         html.textView.paste(nil)
-        XCTAssertEqual(html.markdown.trimmingCharacters(in: .whitespacesAndNewlines), "Hello world")
-        XCTAssertFalse(html.textView.document.blocks.contains { $0.runs.contains { $0.bold != nil || $0.link != nil || $0.underline } })
-        // Plain text next to rich text: the plain text is what counts.
+        XCTAssertEqual(html.markdown.trimmingCharacters(in: .whitespacesAndNewlines), "Hello [world](http://a.b/c)")
+        XCTAssertFalse(html.textView.document.blocks.contains { $0.runs.contains { $0.bold != nil || $0.underline } })
+        // Plain text next to rich text without a link: the plain text is what counts.
+        let plain = NSAttributedString(string: "Hello world", attributes: [.font: NSFont.systemFont(ofSize: 20)])
         let both = host("")
-        both.textView.clipboard.setData(attributed.rtf(from: full, documentAttributes: [:]), forType: .rtf)
+        both.textView.clipboard.setData(plain.rtf(from: NSRange(location: 0, length: plain.length), documentAttributes: [:]), forType: .rtf)
         both.textView.clipboard.setString("**plain** text", forType: .string)
         both.textView.paste(nil)
         XCTAssertEqual(both.markdown, "**plain** text\n")
+    }
+
+    // MARK: rich text with links
+
+    /// A pasteboard as a browser or a mail writes it: the plain text and the HTML of the same content.
+    private func pasteHTML(_ h: NewEditorHost, _ html: String, plain: String) {
+        h.textView.clipboard.clearContents()
+        h.textView.clipboard.setData(Data(html.utf8), forType: .html)
+        h.textView.clipboard.setString(plain, forType: .string)
+        h.textView.paste(nil)
+    }
+
+    func testPastedHTMLKeepsItsLinksAsNoteLinks() {
+        let h = host("")
+        pasteHTML(h, #"<p>see <a href="https://example.com/a">click here</a> and <b>bold</b> <a href="mailto:x@y.z">mail</a></p>"#,
+                  plain: "see click here and bold mail")
+        XCTAssertEqual(h.markdown.trimmingCharacters(in: .newlines), "see [click here](https://example.com/a) and bold [mail](mailto:x@y.z)",
+                       "links stay, other rich formatting is dropped")
+        XCTAssertEqual(h.textView.document.blocks.flatMap(\.runs).compactMap(\.link), ["https://example.com/a", "mailto:x@y.z"])
+    }
+
+    func testPastedRTFKeepsItsLinks() {
+        let attributed = NSMutableAttributedString(string: "go ", attributes: [.font: NSFont.systemFont(ofSize: 13)])
+        attributed.append(NSAttributedString(string: "there", attributes: [.font: NSFont.systemFont(ofSize: 13), .link: URL(string: "http://a.b/c")!]))
+        let h = host("x \n")
+        h.select(2)
+        h.textView.clipboard.clearContents()
+        h.textView.clipboard.setData(attributed.rtf(from: NSRange(location: 0, length: attributed.length), documentAttributes: [:]), forType: .rtf)
+        h.textView.paste(nil)
+        XCTAssertEqual(h.markdown, "x go [there](http://a.b/c)\n")
+        h.undo()
+        XCTAssertEqual(h.markdown, "x \n", "the paste with its links is one undo step")
+    }
+
+    func testPastedLinkWhoseTextIsItsAddressBecomesAPillLikeAPastedURL() {
+        let h = host("")
+        pasteHTML(h, #"<a href="https://x.co/1">https://x.co/1</a> end"#, plain: "https://x.co/1 end")
+        let plain = host("")
+        pasteText(plain, "https://x.co/1 end")
+        XCTAssertEqual(h.string, plain.string)
+        XCTAssertEqual(h.markdown, plain.markdown)
+        XCTAssertEqual(h.textView.document.blocks.flatMap(\.runs).filter { $0.pill != nil }.map(\.text), ["https://x.co/1"])
+        // The HTML reader gives an address that ends at its host a "/" the text does not have.
+        let hostOnly = host("")
+        pasteHTML(hostOnly, ##"<a href="https://x.co">https://x.co</a>"##, plain: "https://x.co")
+        XCTAssertEqual(hostOnly.textView.document.blocks.flatMap(\.runs).filter { $0.pill != nil }.map(\.text), ["https://x.co"])
+    }
+
+    func testPastedLinksOfOtherSchemesArePlainText() {
+        let h = host("")
+        pasteHTML(h, ##"<a href="javascript:alert(1)">run</a> <a href="file:///etc/hosts">file</a> <a href="x-apple-data-detectors://0">tomorrow</a> <a href="#top">top</a>"##,
+                  plain: "run file tomorrow top")
+        XCTAssertEqual(h.markdown.trimmingCharacters(in: .newlines), "run file tomorrow top")
+        XCTAssertFalse(h.textView.document.blocks.contains { $0.runs.contains { $0.link != nil } })
+    }
+
+    func testPastedLinkTextIsEscapedAndReadsBackEqual() {
+        let h = host("")
+        pasteHTML(h, #"<a href="https://a.b/x_(y)">[a] *b*</a><br><a href="https://a.b/2">two</a> lines"#, plain: "[a] *b*\ntwo lines")
+        let runs = h.textView.document.blocks.flatMap(\.runs).filter { $0.link != nil }
+        XCTAssertEqual(runs.map(\.text), ["[a] *b*", "two"])
+        XCTAssertEqual(NoteDocument(markdown: h.markdown).blocks.map(\.runs), h.textView.document.blocks.map(\.runs), "the saved file reads back as the note")
     }
 
     func testPastedBareURLsBecomePillsAsPartOfThePasteStep() {

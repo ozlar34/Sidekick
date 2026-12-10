@@ -3,7 +3,8 @@ import NoteDocument
 
 /// Copy, cut, paste and drag and drop. The clipboard holds plain markdown text only: copy
 /// writes the markdown of the selection, paste reads markdown (through the note document's reader) and turns it into
-/// formatted content at the caret. Rich text from other apps is reduced to its plain text first.
+/// formatted content at the caret. Rich text from other apps is reduced to its plain text first; a paste keeps its web and
+/// mail links (`NoteRichPaste`).
 extension NoteTextView {
 
     // MARK: Copy and cut
@@ -118,7 +119,7 @@ extension NoteTextView {
     private func pasteFromClipboard() { _ = read(clipboard) }
 
     private func read(_ pboard: NSPasteboard) -> Bool {
-        guard isEditable, let text = Self.plainText(from: pboard) else { return false }
+        guard isEditable, let text = Self.pastedText(from: pboard) else { return false }
         if linkSelection(toPasted: text) { return true }
         return insertMarkdown(text, replacing: selectedRange()) != nil
     }
@@ -126,17 +127,21 @@ extension NoteTextView {
     /// The plain text on a pasteboard: its text, else the text of its rich text. The object character is the buffer's
     /// pill, so a text attachment of rich text must not bring one.
     static func plainText(from pboard: NSPasteboard) -> String? {
-        var text = pboard.string(forType: .string)
-        if text == nil {
-            for (type, documentType) in [(NSPasteboard.PasteboardType.rtf, NSAttributedString.DocumentType.rtf),
-                                         (.rtfd, .rtfd), (.html, .html)] {
-                guard let data = pboard.data(forType: type),
-                      let rich = try? NSAttributedString(data: data, options: [.documentType: documentType], documentAttributes: nil) else { continue }
-                text = rich.string
-                break
-            }
+        let text = pboard.string(forType: .string) ?? NoteRichPaste.richText(from: pboard)?.string
+        return text.map(withoutObjectCharacter)
+    }
+
+    /// What a paste inserts: the text of rich text that holds a web or mail link, with its links as note links (a
+    /// browser or a mail also puts the plain text on the board, which has lost them); else the plain text.
+    static func pastedText(from pboard: NSPasteboard) -> String? {
+        guard let rich = NoteRichPaste.richText(from: pboard), let linked = NoteRichPaste.markdown(keepingLinksOf: rich) else {
+            return plainText(from: pboard)
         }
-        return text?.replacingOccurrences(of: String(NotePillAttachment.objectCharacter), with: "")
+        return withoutObjectCharacter(linked)
+    }
+
+    private static func withoutObjectCharacter(_ text: String) -> String {
+        text.replacingOccurrences(of: String(NotePillAttachment.objectCharacter), with: "")
     }
 
     private func mergeable(_ kind: BlockKind) -> Bool {
