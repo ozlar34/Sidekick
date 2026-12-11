@@ -519,18 +519,14 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     /// title field, the sidebar), so a monitor sees every modifier change in the app instead.
     private var modifierMonitor: Any?
     private var resignKeyObserver: NSObjectProtocol?
-    private var siteIconObserver: NSObjectProtocol?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if let m = modifierMonitor { NSEvent.removeMonitor(m); modifierMonitor = nil }
         if let o = resignKeyObserver { NotificationCenter.default.removeObserver(o); resignKeyObserver = nil }
-        if let o = siteIconObserver { NotificationCenter.default.removeObserver(o); siteIconObserver = nil }
+        NotificationCenter.default.removeObserver(self, name: SiteIcons.didChange, object: nil)
         guard let newWindow else { return }
-        siteIconObserver = NotificationCenter.default.addObserver(forName: SiteIcons.didChange, object: nil, queue: .main) { [weak self] note in
-            let host = note.userInfo?["host"] as? String
-            MainActor.assumeIsolated { self?.siteIconChanged(host: host) }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(siteIconsDidChange(_:)), name: SiteIcons.didChange, object: nil)
         // The panel hides without a change of first responder: the note is saved then, so the URL is completed first.
         resignKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: newWindow, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.completeTypedURLAtCaret() }
@@ -539,18 +535,6 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             self?.modifiersChanged(event)
             return event
         }
-    }
-
-    /// A site icon arrived (`host`) or the setting changed (nil): the pills of that host, or all, are laid out again,
-    /// so their width and drawing follow. The buffer and the note are not touched.
-    func siteIconChanged(host: String?) {
-        guard let storage = textStorage, let lm = layoutManager, storage.length > 0 else { return }
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
-            guard let pill = value as? NotePillAttachment, host == nil || SiteIcons.host(ofAddress: pill.address) == host else { return }
-            lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-            lm.invalidateDisplay(forCharacterRange: range)
-        }
-        needsDisplay = true
     }
 
     func modifiersChanged(_ event: NSEvent) {

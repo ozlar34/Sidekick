@@ -103,3 +103,19 @@ final class SiteIcons {
         return data
     }
 }
+
+extension NoteTextView {
+    @objc func siteIconsDidChange(_ note: Notification) { siteIconChanged(host: note.userInfo?["host"] as? String) }
+
+    /// A site icon arrived (`host`) or the setting changed (nil): the pills of that host, or all, are laid out again,
+    /// so their width and drawing follow. The buffer and the note are not touched.
+    func siteIconChanged(host: String?) {
+        guard let storage = textStorage, let lm = layoutManager, storage.length > 0 else { return }
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+            guard let pill = value as? NotePillAttachment, host == nil || SiteIcons.host(ofAddress: pill.address) == host else { return }
+            lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+            lm.invalidateDisplay(forCharacterRange: range)
+        }
+        needsDisplay = true
+    }
+}
