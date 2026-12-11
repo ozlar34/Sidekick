@@ -8,6 +8,7 @@ description: Launch the Sidekick macOS notes panel (debug build) on a scratch no
 Sidekick is a hotkey-summoned notes panel (Swift, SwiftUI + AppKit). Its debug build contains an HTTP control server (`Sources/Sidekick/Debug`, `#if DEBUG` only) on `127.0.0.1:4567`. All commands run from the repo root. The feature recipes are in [`features/`](features/README.md): read that index, then the file of the feature you verify.
 
 Limits, read first:
+- **Runs on the MBP only.** The Mini has no Xcode (no XCTest, no SwiftUI macros), so `swift test`, `swift build` and this skill fail there. Sidekick sessions start on the MBP (`/Users/oguzoral/projects/Sidekick`, the canonical copy). A session already on the Mini copies its tree to `oguz-mbp:/Users/oguzoral/sidekick-mini-run/` with `rsync -a --delete --exclude .build` and runs there over ssh. The repo is public: never push a branch to GitHub only to get CI. *(Oguz, 2026-12-11)*
 - **Needs an unlocked console.** With a locked screen the app cannot activate and captures are blank. `launch` and `doctor` check this.
 - **One debug instance at a time.** Port (4567), scratch bundle and notes copy are fixed. Do not start a second run in parallel.
 - **The installed Sidekick may stay open.** The debug copy has its own bundle id (`com.oguzoral.SidekickDebug`), so its preferences are separate, and it runs on a copy of the notes. Never drive, stop or reconfigure `/Applications/Sidekick.app`.
