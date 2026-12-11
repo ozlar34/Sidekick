@@ -53,15 +53,20 @@ final class SiteIcons {
         return nil
     }
 
-    /// The host of a web address (`https://`, `http://` or none), lowercased; nil for any other scheme and for a host
-    /// that is not plain letters, digits, dots and hyphens (it is also the cache file's name).
+    /// The host of a web address (`https://`, `http://` or none), lowercased; nil for any other scheme, for a mail
+    /// address, for a host that is not plain letters, digits, dots and hyphens (it is also the cache file's name), and
+    /// for a host on the local network (an IP address, `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`).
     nonisolated static func host(ofAddress address: String) -> String? {
         let lower = address.lowercased()
+        let beforePath = lower.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
         let full = lower.hasPrefix("https://") || lower.hasPrefix("http://") ? address
-            : lower.contains("://") || lower.hasPrefix("mailto:") || address.contains("@") ? nil : "https://" + address
+            : lower.contains("://") || lower.hasPrefix("mailto:") || beforePath.contains("@") ? nil : "https://" + address
         guard let full, let host = URLComponents(string: full)?.host?.lowercased(), host.contains("."),
-              !host.hasPrefix("."), !host.contains(".."),
-              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else { return nil }
+              !host.hasPrefix("."), !host.hasSuffix("."), !host.contains(".."),
+              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }),
+              let last = host.split(separator: ".").last, !last.allSatisfy(\.isNumber),
+              !["local", "localhost", "internal", "lan", "intranet", "home.arpa"].contains(where: { host == $0 || host.hasSuffix("." + $0) })
+        else { return nil }
         return host
     }
 
@@ -85,23 +90,35 @@ final class SiteIcons {
         rep.size = NSSize(width: 32, height: 32)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+        let scale = min(32 / image.size.width, 32 / image.size.height)
+        let w = image.size.width * scale, h = image.size.height * scale
+        image.draw(in: NSRect(x: (32 - w) / 2, y: (32 - h) / 2, width: w, height: h))  // fit, never stretched
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// `https://host/favicon.ico`, without cookies or a shared cache; nil on any failure (offline, not 200, too big).
+    /// `https://host/favicon.ico`, without cookies or a shared cache; nil on any failure (offline, not 200, larger than
+    /// `maxBytes`: the download stops there).
     nonisolated static func fetchFavicon(host: String) async -> Data? {
         guard let url = URL(string: "https://\(host)/favicon.ico") else { return nil }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 15
         let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty, data.count < 512 * 1024 else { return nil }
-        return data
+        defer { session.invalidateAndCancel() }
+        guard let (bytes, response) = try? await session.bytes(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= maxBytes else { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxBytes { return nil }
+            }
+        } catch { return nil }
+        return data.isEmpty ? nil : data
     }
+
+    nonisolated static let maxBytes = 512 * 1024
 }
 
 extension NoteTextView {
@@ -110,12 +127,6 @@ extension NoteTextView {
     /// A site icon arrived (`host`) or the setting changed (nil): the pills of that host, or all, are laid out again,
     /// so their width and drawing follow. The buffer and the note are not touched.
     func siteIconChanged(host: String?) {
-        guard let storage = textStorage, let lm = layoutManager, storage.length > 0 else { return }
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
-            guard let pill = value as? NotePillAttachment, host == nil || SiteIcons.host(ofAddress: pill.address) == host else { return }
-            lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-            lm.invalidateDisplay(forCharacterRange: range)
-        }
-        needsDisplay = true
+        NoteTextEngine.relayoutPills(in: self) { host == nil || SiteIcons.host(ofAddress: $0.address) == host }
     }
 }

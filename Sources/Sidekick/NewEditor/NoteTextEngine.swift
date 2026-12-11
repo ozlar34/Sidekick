@@ -156,6 +156,17 @@ enum NoteTextEngine {
         return out
     }
 
+    /// Lays out again the pills that `matches` picks (their cell size may have changed), and draws them again.
+    static func relayoutPills(in tv: NSTextView, where matches: (NotePillAttachment) -> Bool) {
+        guard let storage = tv.textStorage, let lm = tv.layoutManager, storage.length > 0 else { return }
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+            guard let pill = value as? NotePillAttachment, matches(pill) else { return }
+            lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+            lm.invalidateDisplay(forCharacterRange: range)
+        }
+        tv.needsDisplay = true
+    }
+
     // MARK: Block markers
 
     /// One drawn block marker: bullet, number or checkbox of the paragraph that starts at `start`

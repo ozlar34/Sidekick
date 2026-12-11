@@ -63,6 +63,22 @@ final class NewEditorSiteIconTests: XCTestCase {
         XCTAssertNil(SiteIcons.host(ofAddress: "a@b.co"))
         XCTAssertNil(SiteIcons.host(ofAddress: "file:///etc/passwd"))
         XCTAssertNil(SiteIcons.host(ofAddress: "https://localhost/"), "no dot: not a site")
+        XCTAssertEqual(SiteIcons.host(ofAddress: "medium.com/@user"), "medium.com", "an @ in the path is not a mail address")
+        for local in ["http://192.168.1.1/", "10.0.0.2", "https://router.local/", "http://nas.lan", "printer.home.arpa", "http://[::1]/"] {
+            XCTAssertNil(SiteIcons.host(ofAddress: local), "\(local): the local network is never asked")
+        }
+        for bad in ["https://a..b.com/", "https://-x.com.", "https://x.com%2F..%2F/", "https://exa mple.com/", "https://bücher.de/"] {
+            XCTAssertNil(SiteIcons.host(ofAddress: bad).flatMap { $0.contains("/") || $0.contains("..") ? $0 : nil }, bad)
+        }
+    }
+
+    func testAWideIconIsFittedNotStretched() throws {
+        let wide = NSImage(size: NSSize(width: 64, height: 16), flipped: false) { r in NSColor.red.setFill(); r.fill(); return true }
+        let png = try XCTUnwrap(SiteIcons.normalizedPNG(wide.tiffRepresentation!))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(rep.pixelsWide, 32)
+        XCTAssertEqual(rep.colorAt(x: 16, y: 16)?.alphaComponent ?? 0, 1, accuracy: 0.01, "the middle row is the icon")
+        XCTAssertEqual(rep.colorAt(x: 16, y: 2)?.alphaComponent ?? 1, 0, accuracy: 0.01, "above it is empty, not stretched")
     }
 
     func testSettingOffNeverFetchesAndKeepsTodaysPill() {
