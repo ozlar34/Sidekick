@@ -553,6 +553,75 @@ final class NewEditorClipboardTests: XCTestCase {
         XCTAssertEqual(h.textView.blockKinds.first, "bullet")
     }
 
+    // MARK: Browser links dropped with their page title
+
+    /// A link or a tab dragged from a browser: its address as `public.url` and as text, its title as `public.url-name`
+    /// (Safari and Chrome both put these on the drag pasteboard), and optionally the older WebURLsWithTitles list.
+    private func browserDrag(_ h: NewEditorHost, at index: Int, url: String, title: String?, titleType: String = "public.url-name") -> FakeDrag {
+        let drag = FakeDrag(view: h.textView, source: nil, mask: [.copy, .link, .generic], at: index)
+        let pb = drag.draggingPasteboard
+        pb.setString(url, forType: .URL)
+        pb.setString(url, forType: .string)
+        if let title {
+            if titleType == "WebURLsWithTitlesPboardType" {
+                pb.setPropertyList([[url], [title]], forType: NSPasteboard.PasteboardType(titleType))
+            } else {
+                pb.setString(title, forType: NSPasteboard.PasteboardType(titleType))
+            }
+        }
+        return drag
+    }
+
+    func testDroppedBrowserLinkWithATitleIsALinkOnTheTitle() {
+        let source = "before after\n"
+        let h = host(source)
+        let at = (h.string as NSString).range(of: "before ").upperBound
+        XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: at, url: "https://example.com/page", title: "Example Page")))
+        XCTAssertEqual(h.markdown, "before [Example Page](https://example.com/page)after\n", "a link on the title, at the drop point")
+        XCTAssertEqual(h.textView.selectedRange(), NSRange(location: at, length: 12), "the dropped title is selected")
+        h.undo()
+        XCTAssertEqual(h.markdown, source, "one Cmd+Z takes the whole drop back")
+    }
+
+    func testDroppedLinkReadsItsTitleFromTheWebURLsWithTitlesList() {
+        let h = host("x\n")
+        XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: 1, url: "https://a.org/", title: "A Org", titleType: "WebURLsWithTitlesPboardType")))
+        XCTAssertEqual(h.markdown, "x[A Org](https://a.org/)\n")
+    }
+
+    func testDroppedLinkWithoutATitleIsAPillAsBefore() {
+        // A blank title, or one that is the address itself, gives the same pill.
+        for title in [nil, "  ", "https://example.com/page"] {
+            let h = host("x \n")
+            XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: 2, url: "https://example.com/page", title: title)))
+            XCTAssertEqual(h.markdown, "x https://example.com/page\n", "the bare address, title \(String(describing: title))")
+            XCTAssertEqual(h.textView.document.blocks.flatMap(\.runs).filter { $0.pill != nil }.map(\.text), ["https://example.com/page"])
+        }
+    }
+
+    func testDroppedTitleIsTextNotMarkdownAndOneLine() {
+        let h = host("x\n")
+        XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: 0, url: "https://e.com/", title: "# *Big* [news]\n today ")))
+        XCTAssertEqual(h.textView.blockKinds, ["p"], "a title is one line of text, never a heading")
+        XCTAssertEqual(h.textView.string, "# *Big* [news] todayx\n")
+        XCTAssertEqual(NoteDocument(markdown: h.markdown).blocks.first?.runs.map(\.text).joined(), "# *Big* [news] todayx", "it reads back equal")
+        XCTAssertEqual(NoteDocument(markdown: h.markdown).blocks.first?.runs.first?.link, "https://e.com/")
+    }
+
+    func testDroppedLinkInACodeBlockIsItsAddressAsText() {
+        let source = "```\ncode\n```\n"
+        let h = host(source)
+        let at = (h.string as NSString).range(of: "code").upperBound
+        XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: at, url: "https://e.com/", title: "E")))
+        XCTAssertEqual(h.markdown, "```\ncodehttps://e.com/\n```\n")
+    }
+
+    func testDroppedLinkOfAnotherSchemeIsNotTitled() {
+        let h = host("x\n")
+        XCTAssertTrue(h.textView.performDragOperation(browserDrag(h, at: 1, url: "file:///etc/hosts", title: "hosts")))
+        XCTAssertEqual(h.markdown, "xfile:///etc/hosts\n", "only web and mail links get their title")
+    }
+
     // MARK: 5. properties
 
     func testCopyAllPasteIntoEmptyNoteIsTheSameDocument_generated() {

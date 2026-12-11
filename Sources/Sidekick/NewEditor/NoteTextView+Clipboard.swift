@@ -241,11 +241,14 @@ extension NoteTextView {
     // MARK: Drag and drop
 
     /// A drop inside the editor moves (or, with Option, copies) the dragged text; it arrives as markdown, so it keeps
-    /// its formatting. Move and drop are one undo step. A drop from another app is pasted at the drop point.
+    /// its formatting. Move and drop are one undo step. A drop from another app is pasted at the drop point; a browser
+    /// link or tab that carries its page title becomes a link on the title (`droppedLink`, `dropLink`).
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard isEditable, let text = Self.plainText(from: sender.draggingPasteboard) else { return false }
         let drop = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
         guard (sender.draggingSource as? NoteTextView) === self else {
+            // A browser link or tab with its page title becomes a link on that title.
+            if let link = Self.droppedLink(from: sender.draggingPasteboard), dropLink(link.address, title: link.title, at: drop) { return true }
             guard let placed = insertMarkdown(text, replacing: NSRange(location: drop, length: 0)) else { return false }
             setSelectedRange(placed)
             return true

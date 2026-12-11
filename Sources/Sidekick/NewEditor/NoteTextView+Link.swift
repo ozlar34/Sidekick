@@ -369,6 +369,42 @@ extension NoteTextView {
         return true
     }
 
+    // MARK: A dropped browser link
+
+    /// The web or mail link a browser drag carries with its page title (a tab, or a link on a page): its address as
+    /// `public.url`, its title as `public.url-name`, else from the `WebURLsWithTitlesPboardType` list. Nil when the
+    /// drag has no title, the title is the address, the address has another scheme, or its text is not that address.
+    /// A link dragged from Safari and from Chrome (macOS 27.2) carries all three, and the address as plain text.
+    static func droppedLink(from pboard: NSPasteboard) -> (address: String, title: String)? {
+        let titled = pboard.propertyList(forType: NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType")) as? [[String]]
+        guard let url = pboard.string(forType: .URL) ?? titled?.first?.first,
+              let address = NoteRichPaste.address(of: url.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        // Text that is not the address (a dragged text selection) is pasted as text.
+        if let text = pboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+           text != address, text + "/" != address { return nil }
+        let raw = pboard.string(forType: NSPasteboard.PasteboardType("public.url-name"))
+            ?? (titled?.count == 2 && titled?[0].count == 1 ? titled?[1].first : nil)
+        // One line, no blanks around it, as a link text typed into the card.
+        guard let title = raw?.components(separatedBy: .newlines).map({ $0.trimmingCharacters(in: .whitespaces) })
+            .filter({ !$0.isEmpty }).joined(separator: " "), !title.isEmpty, title != address, title + "/" != address else { return nil }
+        return (address, title)
+    }
+
+    /// Inserts `title` at `location` as text and makes it a link to `address`, as one undo step; the title is selected.
+    /// False when the drop point cannot hold a link (a code block, a table, a divider): the caller pastes the address.
+    func dropLink(_ address: String, title: String, at location: Int) -> Bool {
+        guard isEditable, let (_, para) = paragraph(at: location), holdsMarks(kind(of: para)) else { return false }
+        undoManager?.beginUndoGrouping()
+        defer { undoManager?.endUndoGrouping() }
+        // Written as the text of a paragraph, so that the title is read back as text, not as markdown.
+        let text = NoteDocument.markdown(kind: .paragraph, runs: [Run(title)]).trimmingCharacters(in: .newlines)
+        guard let placed = insertMarkdown(text, replacing: NSRange(location: location, length: 0)), placed.length > 0 else { return false }
+        let target = LinkTarget(kind: .create, range: placed, address: "")
+        let shown = applyLink(address, text: nil, to: target, selection: placed) ?? placed
+        setSelectedRange(shown)
+        return true
+    }
+
     // MARK: The address
 
     /// The clipboard's text when it is one web or mail address and nothing else, trimmed: what the Address field of a
