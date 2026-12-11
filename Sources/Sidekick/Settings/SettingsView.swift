@@ -1,4 +1,5 @@
-/// Settings form — five rows: Global Shortcut, Notes Folder, Panel Width, Show in Dock, Launch at Login.
+/// Settings form — six rows: Global Shortcut, Notes Folder, Panel Width, Show in Dock, Show Site Icons in Links,
+/// Launch at Login.
 ///
 /// Pattern sources:
 ///   - CONTEXT.md: S-03 (five-row flat form), S-05 (conflict warning), LL-01 (SMAppService)
@@ -39,6 +40,7 @@ struct SettingsView: View {
     @AppStorage(Defaults.notesFolder, store: Defaults.store) private var notesFolder: String = ""
     @AppStorage(Defaults.panelWidth) private var panelWidth: Double = Double(PanelSizes.defaultPanelWidth)
     @AppStorage(Defaults.showInDock) private var showInDock: Bool = true
+    @AppStorage(Defaults.showSiteIcons) private var showSiteIcons: Bool = false
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
     // HOTKEY-06: Conflict detection state.
@@ -75,6 +77,13 @@ struct SettingsView: View {
                 .onChange(of: showInDock) { _, newValue in
                     applyDockVisibility(newValue)
                 }
+            Toggle(isOn: $showSiteIcons) {
+                Text("Show Site Icons in Links")
+                Text("Fetches each linked site's icon from that site.")
+            }
+            .onChange(of: showSiteIcons) { _, _ in
+                NotificationCenter.default.post(name: SiteIcons.didChange, object: nil)
+            }
             Toggle("Launch at Login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, newValue in
                     setLaunchAtLogin(newValue)

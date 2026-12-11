@@ -51,6 +51,8 @@ enum Defaults {
     static let lastSelectedNoteFilename = "lastSelectedNoteFilename"
     static let sidebarWidth = "sidebarWidth"
     static let showInDock = "showInDock"
+    /// Pills show the linked site's icon, fetched from the site (off by default: it contacts every linked site).
+    static let showSiteIcons = "showSiteIcons"
     // launchAtLogin is NOT stored in UserDefaults — read from SMAppService.mainApp.status (RESEARCH Pitfall 1)
     // hotkey stored automatically by KeyboardShortcuts library
 
