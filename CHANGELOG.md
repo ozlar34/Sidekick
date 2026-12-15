@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A link or tab dragged in from a browser becomes a link on the page title.
 - Search also finds a note by the address of a link in it.
 - Links can show the site's icon (Settings, off by default). Addresses on your local network never get an icon or a request.
+- Cmd+T makes a new note, like Cmd+N.
 
 ### Fixed
 - The downloaded app shows Sidekick's own menu bar icon instead of a generic symbol.

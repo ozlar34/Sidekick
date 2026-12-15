@@ -26,7 +26,7 @@ Requires macOS 14 or later. The app is a universal build (Apple Silicon and Inte
 
 1. Download `Sidekick-<version>.zip` from the [latest release](https://github.com/ozlar34/Sidekick/releases/latest).
 2. Unzip it and move `Sidekick.app` to your Applications folder.
-3. Open `Sidekick.app`. macOS blocks it. Close the message.
+3. Open `Sidekick.app`. macOS blocks it and shows “Sidekick” Not Opened. Click **Done**, not **Move to Trash**.
 4. Open System Settings → Privacy & Security and scroll down to Security. Next to the message about Sidekick, click **Open Anyway**. Confirm, and enter your login password when asked. The button shows for about an hour after you tried to open the app.
 5. Open Sidekick again. macOS remembers your choice, so later launches open normally.
 
