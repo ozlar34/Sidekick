@@ -33,14 +33,15 @@ echo "Building Sidekick..."
 if [ "$UNIVERSAL" = 1 ]; then
     # One build per architecture, then lipo. A single multi-arch build (--arch arm64 --arch x86_64)
     # goes through another build system, which fails on the KeyboardShortcuts package.
-    SLICES=()
+    # Copy each slice out before the next build: newer toolchains use one output folder for both.
+    SLICE_DIR="$(mktemp -d)"
     for TRIPLE in arm64-apple-macosx x86_64-apple-macosx; do
         swift build -c release --triple "$TRIPLE" 2>&1
-        SLICES+=("$(swift build -c release --triple "$TRIPLE" --show-bin-path)")
+        BIN_DIR="$(swift build -c release --triple "$TRIPLE" --show-bin-path)"
+        cp "$BIN_DIR/Sidekick" "$SLICE_DIR/$TRIPLE"
     done
-    BIN_DIR="${SLICES[1]}"
-    BINARY="$(mktemp -d)/Sidekick"
-    lipo -create "${SLICES[1]}/Sidekick" "${SLICES[2]}/Sidekick" -output "$BINARY"
+    BINARY="$SLICE_DIR/Sidekick"
+    lipo -create "$SLICE_DIR/arm64-apple-macosx" "$SLICE_DIR/x86_64-apple-macosx" -output "$BINARY"
 else
     swift build -c release 2>&1
     BIN_DIR="$(swift build -c release --show-bin-path)"
