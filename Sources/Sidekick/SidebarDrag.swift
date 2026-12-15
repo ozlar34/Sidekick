@@ -71,12 +71,10 @@ struct SidebarDropTarget: ViewModifier {
     @Binding var dragged: SidebarItem?
     let perform: (SidebarDrop) -> Void
 
-    @State private var height: CGFloat = 0
     @State private var mark: SidebarDrop.Mark?
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .overlay(alignment: mark == .below ? .bottom : .top) {
                 if mark == .above || mark == .below {
                     Capsule().fill(Color.accentColor).frame(height: 2).allowsHitTesting(false)
@@ -87,35 +85,74 @@ struct SidebarDropTarget: ViewModifier {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
                 }
             }
-            .onDrop(of: [SidebarItem.dragType], delegate: Delegate(target: self))
+            // 4 pt more above and below: the list leaves 8 pt between rows, and a drop there must not be refused.
+            .background(SidebarDropArea(hover: hover, drop: drop).padding(.vertical, -4))
     }
 
-    private func resolve(_ info: DropInfo) -> (drop: SidebarDrop, mark: SidebarDrop.Mark)? {
+    /// The pointer is over the row's lower or upper half, or (nil) it left. False: the row does not take the item.
+    private func hover(lowerHalf: Bool?) -> Bool {
+        let new = lowerHalf.flatMap(resolve)?.mark
+        if mark != new { mark = new }
+        return new != nil
+    }
+
+    private func drop(lowerHalf: Bool) -> Bool {
+        let resolved = resolve(lowerHalf: lowerHalf)
+        mark = nil
+        dragged = nil
+        guard let resolved else { return false }
+        perform(resolved.drop)
+        return true
+    }
+
+    private func resolve(lowerHalf: Bool) -> (drop: SidebarDrop, mark: SidebarDrop.Mark)? {
         dragged.flatMap {
-            SidebarDrop.resolve($0, on: row, lowerHalf: info.location.y > height / 2, notes: store.notes, folders: store.folders)
+            SidebarDrop.resolve($0, on: row, lowerHalf: lowerHalf, notes: store.notes, folders: store.folders)
         }
     }
+}
 
-    private struct Delegate: DropDelegate {
-        let target: SidebarDropTarget
+/// The AppKit view behind a row that takes the drop. Not SwiftUI's `onDrop`: with that, macOS animates the drag picture
+/// (the row, with its blue fill when it is selected) for 0.3 s after the drop, over a list that already shows the note in
+/// its new place, and `DropInfo` has no way to turn it off.
+private struct SidebarDropArea: NSViewRepresentable {
+    let hover: (Bool?) -> Bool
+    let drop: (Bool) -> Bool
 
-        func validateDrop(info: DropInfo) -> Bool { target.resolve(info) != nil }
-        func dropEntered(info: DropInfo) { target.mark = target.resolve(info)?.mark }
-        func dropExited(info: DropInfo) { target.mark = nil }
+    func makeNSView(context: Context) -> DropView { DropView() }
 
-        func dropUpdated(info: DropInfo) -> DropProposal? {
-            let mark = target.resolve(info)?.mark
-            if target.mark != mark { target.mark = mark }
-            return DropProposal(operation: mark == nil ? .forbidden : .move)
+    func updateNSView(_ view: DropView, context: Context) {
+        view.hover = hover
+        view.drop = drop
+    }
+
+    final class DropView: NSView {
+        var hover: (Bool?) -> Bool = { _ in false }
+        var drop: (Bool) -> Bool = { _ in false }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            registerForDraggedTypes([NSPasteboard.PasteboardType(SidebarItem.dragType.identifier)])
         }
 
-        func performDrop(info: DropInfo) -> Bool {
-            let resolved = target.resolve(info)
-            target.mark = nil
-            target.dragged = nil
-            guard let resolved else { return false }
-            target.perform(resolved.drop)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        /// Clicks go to the row.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func isLowerHalf(_ info: NSDraggingInfo) -> Bool {
+            convert(info.draggingLocation, from: nil).y < bounds.midY   // y goes up
+        }
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { hover(isLowerHalf(sender)) ? .move : [] }
+        override func draggingExited(_ sender: NSDraggingInfo?) { _ = hover(nil) }
+
+        override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            sender.animatesToDestination = false   // the drag picture goes away at the drop
             return true
         }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { drop(isLowerHalf(sender)) }
     }
 }
