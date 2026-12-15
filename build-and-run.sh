@@ -21,12 +21,12 @@ Scripts/make-app.sh "$APP_DIR"
 # cause of recurring "two Sidekick's" confusion (2026-09-04 cleanup). It has
 # been removed: build-and-run.sh now only ever touches /Applications/. If
 # you want a separate ~/Applications production install kept in sync,
-# re-run Scripts/install.sh explicitly — don't let this script do it as a
-# side effect.
+# run Scripts/make-app.sh ~/Applications/Sidekick.app explicitly — don't let
+# this script do it as a side effect.
 USER_APP_DIR="$HOME/Applications/Sidekick.app"
 if [ -d "$USER_APP_DIR" ]; then
     echo "NOTE: $USER_APP_DIR also exists and was NOT touched by this script."
-    echo "      Run Scripts/install.sh if you want it refreshed too — having"
+    echo "      Run Scripts/make-app.sh $USER_APP_DIR if you want it refreshed too — having"
     echo "      both /Applications/Sidekick.app and this copy installed"
     echo "      long-term is what caused the duplicate-app confusion before."
 fi

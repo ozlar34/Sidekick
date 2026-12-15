@@ -1,6 +1,6 @@
 # Architecture
 
-Sidekick keeps notes as plain `.md` files in one folder. Four modules sit between the file and the screen. Each owns one thing and talks to its neighbours through a small interface.
+Sidekick keeps notes as plain `.md` files in one folder, and the files are the truth: there is no database, and the only other file there (the order file) holds pins and manual order, not note content. Four modules sit between the file and the screen. Each owns one thing and talks to its neighbours through a small interface.
 
 ```
 disk  <->  note store  <->  open note  <->  editor view  <->  note document
