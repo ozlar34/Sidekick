@@ -25,13 +25,13 @@ actor IOActor {
 
     // MARK: - Notes
 
-    /// Creates an empty `<base>.md`, or `<base> 2.md`, ... and returns its filename. The check and the
+    /// Creates an empty `<base>.md`, or `<base> 2.md`, ... in `subfolder` (nil: the top level) and returns its filename. The check and the
     /// create are one kernel call, so a file made by another tool a moment earlier is never replaced.
-    func createNote(base: String) throws -> String {
+    func createNote(base: String, in subfolder: String? = nil) throws -> String {
         let safeBase = TitleRules.fileBase(forTitle: base)
         var n = 1
         while true {
-            let name = TitleRules.candidate(base: safeBase, number: n) + ".md"
+            let name = NotePath.join(subfolder, TitleRules.candidate(base: safeBase, number: n) + ".md")
             do {
                 try FileOps.createExclusive(folder.appendingPathComponent(name))
                 return name
@@ -55,7 +55,7 @@ actor IOActor {
         }
         let created = present ? FileOps.creationDate(url) : nil
         var finalName = filename
-        if present, let wantedBase { finalName = try move(url, named: filename, toTitle: wantedBase) }
+        if present, let wantedBase { finalName = try move(filename, toTitle: wantedBase, in: NotePath.folder(of: filename)) }
         let target = folder.appendingPathComponent(finalName)
         do {
             try data.write(to: target, options: [.atomic])
@@ -67,11 +67,18 @@ actor IOActor {
         return finalName
     }
 
-    /// Moves the file to the first free name for `base` (or keeps its name when that is the first free one).
-    private func move(_ url: URL, named filename: String, toTitle base: String) throws -> String {
+    /// Moves the note's file into `subfolder` (nil: the top level). It keeps its title, or gets "<title> 2", ... when
+    /// that folder has a note with it. Returns the filename it has now.
+    func moveNote(filename: String, to subfolder: String?) throws -> String {
+        try move(filename, toTitle: String(NotePath.leaf(of: filename).dropLast(3)), in: subfolder)
+    }
+
+    /// Moves the file to the first free name for `base` in `subfolder` (or keeps its name when that is the first free one).
+    private func move(_ filename: String, toTitle base: String, in subfolder: String?) throws -> String {
+        let url = folder.appendingPathComponent(filename)
         var n = 1
         while true {
-            let name = TitleRules.candidate(base: base, number: n) + ".md"
+            let name = NotePath.join(subfolder, TitleRules.candidate(base: base, number: n) + ".md")
             if name.precomposedStringWithCanonicalMapping == filename.precomposedStringWithCanonicalMapping { return filename }
             do {
                 try FileOps.moveNoClobber(url, to: folder.appendingPathComponent(name))
@@ -99,12 +106,14 @@ actor IOActor {
     }
 
     /// Moves a trashed note back into the folder as `filename`, or as "<title> 2.md", ... when another file has
-    /// taken that name since. Returns the filename it has now. A move never replaces a file.
+    /// taken that name since. A note whose folder is gone comes back at the top level. Returns the filename it has
+    /// now. A move never replaces a file.
     func restoreNote(from trashed: URL, filename: String) throws -> String {
-        let base = String(filename.dropLast(3))
+        let base = String(NotePath.leaf(of: filename).dropLast(3))
+        let subfolder = NotePath.folder(of: filename).flatMap { FileOps.exists(folder.appendingPathComponent($0)) ? $0 : nil }
         var n = 1
         while true {
-            let name = TitleRules.candidate(base: base, number: n) + ".md"
+            let name = NotePath.join(subfolder, TitleRules.candidate(base: base, number: n) + ".md")
             do {
                 try FileManager.default.moveItem(at: trashed, to: folder.appendingPathComponent(name))
                 return name
@@ -112,6 +121,56 @@ actor IOActor {
                 n += 1
             }
         }
+    }
+
+    // MARK: - Folders
+
+    /// Makes an empty folder `<base>`, or `<base> 2`, ... and returns its name.
+    func createFolder(base: String) throws -> String {
+        let safeBase = TitleRules.fileBase(forTitle: base)
+        var n = 1
+        while true {
+            let name = TitleRules.candidate(base: safeBase, number: n)
+            do {
+                try FileOps.createFolderExclusive(folder.appendingPathComponent(name))
+                return name
+            } catch FileOpsError.exists {
+                n += 1
+            }
+        }
+    }
+
+    /// Renames a folder to the first free name for `base`; returns the name it has now.
+    func renameFolder(_ old: String, toBase base: String) throws -> String {
+        let safeBase = TitleRules.fileBase(forTitle: base)
+        var n = 1
+        while true {
+            let name = TitleRules.candidate(base: safeBase, number: n)
+            if name.precomposedStringWithCanonicalMapping == old.precomposedStringWithCanonicalMapping { return old }
+            do {
+                try FileOps.moveNoClobber(folder.appendingPathComponent(old), to: folder.appendingPathComponent(name))
+                return name
+            } catch FileOpsError.exists {
+                n += 1
+            }
+        }
+    }
+
+    /// True when the folder holds a visible item that is not one of its notes: an image, a deeper folder.
+    func holdsOtherFiles(_ name: String) throws -> Bool {
+        let url = folder.appendingPathComponent(name)
+        let visible = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        return visible.count != (try notes(in: name)).count
+    }
+
+    func isEmptyFolder(_ name: String) throws -> Bool {
+        try FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent(name), includingPropertiesForKeys: nil,
+                                                    options: [.skipsHiddenFiles]).isEmpty
+    }
+
+    /// Moves the folder, with whatever is still in it, to the Trash.
+    func trashFolder(_ name: String) throws {
+        _ = try trash(folder.appendingPathComponent(name))
     }
 
     // MARK: - Order file
@@ -150,10 +209,26 @@ actor IOActor {
 
     // MARK: - Scan
 
-    func scan() throws -> [DiskEntry] {
+    /// The notes at the top level and in the folders directly in it. A deeper folder is not read.
+    func scan() throws -> DiskListing {
+        var listing = DiskListing(entries: try notes(in: nil), folders: try FileOps.subfolders(of: folder))
+        for name in listing.folders {
+            let path = folder.appendingPathComponent(name).path
+            do {
+                listing.entries += try notes(in: name)
+            } catch where !FileManager.default.isReadableFile(atPath: path) {
+                // Gone since the listing, or not ours to read: its notes are not shown. Any other failure fails the
+                // whole scan, so a blip is never read as "every note in this folder was deleted".
+                NSLog("[Sidekick] folder \(name) cannot be read: \(error.localizedDescription)")
+            }
+        }
+        return listing
+    }
+
+    private func notes(in subfolder: String?) throws -> [DiskEntry] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
         let contents = try FileManager.default.contentsOfDirectory(
-            at: folder,
+            at: subfolder.map { folder.appendingPathComponent($0) } ?? folder,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]
         )
@@ -162,7 +237,7 @@ actor IOActor {
             let vals = try? url.resourceValues(forKeys: Set(keys))
             guard vals?.isRegularFile == true else { return nil }
             return DiskEntry(
-                filename: url.lastPathComponent,
+                filename: NotePath.join(subfolder, url.lastPathComponent),
                 mtime: vals?.contentModificationDate ?? .distantPast,
                 created: vals?.creationDate
             )

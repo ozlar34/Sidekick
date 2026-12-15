@@ -1,5 +1,6 @@
 /// @MainActor orchestrator for the notes folder. Files are the only truth: a note is a `.md` file,
-/// its identity is the filename and its title is the filename without ".md". Pins and manual order
+/// its identity is its path in the notes folder and its title is the file's name without ".md". A folder of notes is a
+/// real folder, one level deep (`folders`). Pins and manual order
 /// live in the order file (`OrderFile`), which nothing else depends on. Exposes observable `notes`
 /// + `externalChanges`. All disk I/O delegated to `IOActor`.
 import Foundation
@@ -11,6 +12,8 @@ final class NoteStore: ObservableObject {
     // MARK: - Public API
 
     @Published private(set) var notes: [Note] = []
+    /// The folders in the notes folder, in display order. `notes` lists pinned notes, then each folder's, then the rest.
+    @Published private(set) var folders: [String] = []
     @Published private(set) var folderMissing: Bool = false
     @Published private(set) var externallyChangedIDs: Set<UUID> = []
     let externalChanges: AsyncStream<ChangeEvent>
@@ -162,19 +165,21 @@ final class NoteStore: ObservableObject {
         return try await run.value.get()
     }
 
-    func create() async throws -> Note {
-        try await serialized { try await self.createImpl() }
+    /// Makes an empty note, last in `subfolder` (nil: last at the top level).
+    func create(in subfolder: String? = nil) async throws -> Note {
+        try await serialized { try await self.createImpl(in: subfolder) }
     }
 
-    private func createImpl() async throws -> Note {
+    private func createImpl(in subfolder: String?) async throws -> Note {
         // The name is claimed on disk (exclusive create), so no file made by another tool is replaced.
-        let filename = try await io.createNote(base: TitleRules.untitled)
+        let filename = try await io.createNote(base: TitleRules.untitled, in: subfolder)
         let id = UUID()
         idsByName[filename] = id
         let stamp = await io.mtime(filename: filename)
         let note = Note(id: id, filename: filename, title: Self.title(of: filename), body: "", pinned: false,
                         order: notes.count, modified: stamp ?? Date(), createdAt: FileOps.creationDate(folder.appendingPathComponent(filename)) ?? Date())
-        notes.append(note)
+        notes = OrderFile.grouped(notes + [note], folders: folders, filename: \.filename, pinned: \.pinned)
+        for i in notes.indices { notes[i].order = i }
         lastAuthoredBodyByID[id] = ""
         // The new note goes last. The order file only records order; losing this write loses nothing else.
         if var arranged = await arrangement() {
@@ -221,7 +226,7 @@ final class NoteStore: ObservableObject {
         if newName != oldName {
             idsByName[oldName] = nil
             idsByName[newName] = id
-            await renameInOrderFile(from: oldName, to: newName)
+            await renameInOrderFile { $0 == oldName ? newName : $0 }
         }
         let resolved = Self.title(of: newName)
         openNotes[id]?.fileURL = folder.appendingPathComponent(newName)
@@ -329,6 +334,112 @@ final class NoteStore: ObservableObject {
         let known = Set(arranged.map(\.filename))
         let ordered = names.filter { known.contains($0) } + arranged.map(\.filename).filter { !seen.contains($0) }
         try await saveOrder(ordered.map { .init(filename: $0, pinned: pinnedNames.contains($0)) })
+        await applyDisk()
+    }
+
+    // MARK: - Folders
+
+    /// Puts a note where the user dropped it: into `subfolder` (nil: the top level), pinned or not, before the note
+    /// `next`, or last in its group when `next` is nil. The file moves only when the folder changes.
+    func place(_ id: UUID, in subfolder: String?, pinned: Bool, before next: UUID?) async throws {
+        try await serialized { try await self.placeImpl(id, in: subfolder, pinned: pinned, before: next) }
+    }
+
+    private func placeImpl(_ id: UUID, in subfolder: String?, pinned: Bool, before next: UUID?) async throws {
+        guard id != next, notes.contains(where: { $0.id == id }) else { return }
+        let name = try await moveImpl(id, to: subfolder)
+        guard var arranged = await arrangement() else { return }
+        arranged.removeAll { $0.filename == name }
+        let nextName = notes.first { $0.id == next }?.filename
+        let position = arranged.firstIndex { $0.filename == nextName } ?? arranged.count
+        arranged.insert(.init(filename: name, pinned: pinned), at: position)
+        try await saveOrder(arranged)
+        await applyDisk()
+    }
+
+    /// Moves the note's file into `subfolder` and carries its id, open note and place in the order file over.
+    /// Returns its filename.
+    private func moveImpl(_ id: UUID, to subfolder: String?) async throws -> String {
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { throw NoteStoreError.unknownNote }
+        let old = notes[i].filename
+        guard NotePath.folder(of: old) != subfolder else { return old }
+        let new = try await io.moveNote(filename: old, to: subfolder)
+        adopt([(id, old, new)])
+        await renameInOrderFile { $0 == old ? new : $0 }
+        return new
+    }
+
+    /// Files that moved on disk keep their ids, and their open notes save to the new place.
+    private func adopt(_ moves: [(id: UUID, old: String, new: String)]) {
+        for move in moves { idsByName[move.old] = nil }
+        for move in moves {
+            idsByName[move.new] = move.id
+            let title = Self.title(of: move.new)
+            openNotes[move.id]?.fileMoved(to: folder.appendingPathComponent(move.new), title: title)
+            if let i = notes.firstIndex(where: { $0.id == move.id }) {
+                notes[i].filename = move.new
+                notes[i].title = title
+            }
+        }
+    }
+
+    /// Makes an empty folder, last in the list, and returns its name.
+    func createFolder() async throws -> String {
+        try await serialized {
+            let name = try await self.io.createFolder(base: "New Folder")
+            try await self.saveFolderOrder(self.folders + [name])
+            return name
+        }
+    }
+
+    /// Renames a folder on disk; returns the name it has afterwards (with a number when that name was taken).
+    @discardableResult
+    func renameFolder(_ old: String, to wanted: String) async throws -> String {
+        try await serialized {
+            guard self.folders.contains(old) else { return old }
+            let new = try await self.io.renameFolder(old, toBase: wanted)
+            guard new != old else { return old }
+            self.adopt(self.notes.filter { $0.folder == old }.map {
+                ($0.id, $0.filename, NotePath.renaming(folder: old, to: new, in: $0.filename))
+            })
+            if let deleted = self.lastDeleted {   // an undo brings the note back into the renamed folder
+                self.lastDeleted = DeletedNote(id: deleted.id, title: deleted.title,
+                                               filename: NotePath.renaming(folder: old, to: new, in: deleted.filename),
+                                               trashedURL: deleted.trashedURL, pinned: deleted.pinned, position: deleted.position)
+            }
+            await self.renameInOrderFile { NotePath.renaming(folder: old, to: new, in: $0) }
+            try await self.saveFolderOrder(self.folders.map { $0 == old ? new : $0 })
+            return new
+        }
+    }
+
+    /// Deletes a folder but no note: its notes move to the top level first, then the empty folder goes to the Trash.
+    /// A folder that also holds other files stays as it is and `.folderHoldsOtherFiles` is thrown.
+    func deleteFolder(_ name: String) async throws {
+        try await serialized {
+            guard self.folders.contains(name) else { return }
+            guard try await !self.io.holdsOtherFiles(name) else { throw NoteStoreError.folderHoldsOtherFiles }
+            for note in self.notes where note.folder == name { _ = try await self.moveImpl(note.id, to: nil) }
+            // Again, now that the notes are out: a note another app wrote meanwhile must not go to the Trash with it.
+            guard try await self.io.isEmptyFolder(name) else { throw NoteStoreError.folderHoldsOtherFiles }
+            try await self.io.trashFolder(name)
+            try await self.saveFolderOrder(self.folders.filter { $0 != name })
+        }
+    }
+
+    /// Moves a folder before the folder `next`, or last when `next` is nil.
+    func moveFolder(_ name: String, before next: String?) async throws {
+        try await serialized {
+            guard name != next, self.folders.contains(name) else { return }
+            var order = self.folders.filter { $0 != name }
+            order.insert(name, at: next.flatMap { order.firstIndex(of: $0) } ?? order.count)
+            try await self.saveFolderOrder(order)
+        }
+    }
+
+    /// Runs inside a queued operation.
+    private func saveFolderOrder(_ names: [String]) async throws {
+        if let arranged = await arrangement() { try await saveOrder(arranged, folders: names) }
         await applyDisk()
     }
 
@@ -501,13 +612,13 @@ final class NoteStore: ObservableObject {
 
     // MARK: - Internal helpers
 
-    private static func title(of filename: String) -> String { String(filename.dropLast(3)) }
+    private static func title(of filename: String) -> String { String(NotePath.leaf(of: filename).dropLast(3)) }
 
     /// The folder's notes in display order, from a fresh scan and the order file. nil when the folder
     /// cannot be scanned (a blip must never be read as "every note was deleted").
     private func arrangement() async -> [OrderFile.Arranged]? {
-        guard let entries = try? await io.scan() else { return nil }
-        return await orderFile().arrange(entries)
+        guard let listing = try? await io.scan() else { return nil }
+        return await orderFile().arrange(listing)
     }
 
     /// The order file as stored. A damaged file is moved aside and rebuilt empty: pins and order reset, nothing else.
@@ -522,8 +633,11 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    private func saveOrder(_ arranged: [OrderFile.Arranged]) async throws {
-        try await io.saveOrder(OrderFile.make(from: arranged))
+    /// `folders` nil: the stored folder order stays.
+    private func saveOrder(_ arranged: [OrderFile.Arranged], folders: [String]? = nil) async throws {
+        var order = folders
+        if order == nil { order = await orderFile().folders }
+        try await io.saveOrder(OrderFile.make(from: arranged, folders: order))
     }
 
     /// For changes whose file work already succeeded: a lost order file write only changes the order.
@@ -531,10 +645,10 @@ final class NoteStore: ObservableObject {
         do { try await saveOrder(arranged) } catch { NSLog("[Sidekick] order file not saved: \(error.localizedDescription)") }
     }
 
-    private func renameInOrderFile(from old: String, to new: String) async {
+    private func renameInOrderFile(_ renamed: (String) -> String) async {
         guard case .loaded(var order) = await io.loadOrder() else { return }
-        order.order = order.order.map { $0 == old ? new : $0 }
-        order.pinned = order.pinned.map { $0 == old ? new : $0 }
+        order.order = order.order.map(renamed)
+        order.pinned = order.pinned.map(renamed)
         do { try await io.saveOrder(order) } catch { NSLog("[Sidekick] order file not saved: \(error.localizedDescription)") }
     }
 
@@ -542,7 +656,7 @@ final class NoteStore: ObservableObject {
     /// `emptyIsReal`: the folder was just recreated, so an empty scan is the truth.
     private func applyDisk(changedFiles: Set<String>? = nil, emptyIsReal: Bool = false) async {
         // Scan failure = transient folder-access blip: keep the current notes.
-        guard var entries = try? await io.scan() else {
+        guard var listing = try? await io.scan() else {
             NSLog("[Sidekick] reload: io.scan() failed — preserving current notes")
             return
         }
@@ -550,13 +664,14 @@ final class NoteStore: ObservableObject {
         // not that the user deleted every note. Keep the list unless a second look agrees.
         // A second listing after the debounce that is also empty, with the folder still there, is the truth:
         // the user (or another tool) really removed the last note.
-        if entries.isEmpty, !notes.isEmpty, !emptyIsReal {
+        if listing.entries.isEmpty, !notes.isEmpty, !emptyIsReal {
             try? await Task.sleep(nanoseconds: 300_000_000)
-            guard FileManager.default.fileExists(atPath: folder.path), let again = try? await io.scan(), again.isEmpty else { return }
-            entries = again
+            guard FileManager.default.fileExists(atPath: folder.path), let again = try? await io.scan(), again.entries.isEmpty else { return }
+            listing = again
         }
-        let byName = Dictionary(entries.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
-        let arranged = await orderFile().arrange(entries)
+        let byName = Dictionary(listing.entries.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
+        let order = await orderFile()
+        let arranged = order.arrange(listing)
         var materialized: [Note] = []
         for (position, item) in arranged.enumerated() {
             let name = item.filename
@@ -583,6 +698,8 @@ final class NoteStore: ObservableObject {
             ))
         }
         notes = materialized
+        let shown = order.arrangeFolders(listing.folders)
+        if folders != shown { folders = shown }
         // Ids and baselines track exactly the files that are there.
         let liveNames = Set(arranged.map(\.filename))
         idsByName = idsByName.filter { liveNames.contains($0.key) }

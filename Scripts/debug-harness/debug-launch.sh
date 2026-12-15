@@ -30,6 +30,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+  <key>UTTypeIdentifier</key><string>com.oguzoral.sidekick.sidebar-row</string>
+  <key>UTTypeDescription</key><string>Sidekick sidebar row</string>
+  <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+</dict></array>
 </dict></plist>
 PLIST
 codesign --deep --force --sign - "$APP" 2>/dev/null || true

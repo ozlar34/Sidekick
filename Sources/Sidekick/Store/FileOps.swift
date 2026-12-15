@@ -31,6 +31,26 @@ enum FileOps {
         return x.st_dev == y.st_dev && x.st_ino == y.st_ino
     }
 
+    /// The names of the folders directly in `folder`. Hidden folders and links to folders do not count.
+    static func subfolders(of folder: URL) throws -> [String] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+            .filter { url in
+                let vals = try? url.resourceValues(forKeys: keys)
+                return vals?.isDirectory == true && vals?.isSymbolicLink != true
+            }
+            .map(\.lastPathComponent)
+    }
+
+    /// Makes a new folder at `url`; throws `.exists` when the name is taken.
+    static func createFolderExclusive(_ url: URL) throws {
+        if mkdir(url.path, 0o755) != 0 {
+            let code = errno
+            if code == EEXIST { throw FileOpsError.exists }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
     /// Moves `from` to `to`. A destination that is already taken by another file throws `.exists` and
     /// nothing changes. The one allowed "taken" destination is the file's own name written with other
     /// letter case (case-insensitive volume), which is a rename of the same file.

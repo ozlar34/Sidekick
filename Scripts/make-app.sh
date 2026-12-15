@@ -108,6 +108,19 @@ cat > "$APP_DIR/Contents/Info.plist" << PLIST
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.oguzoral.sidekick.sidebar-row</string>
+            <key>UTTypeDescription</key>
+            <string>Sidekick sidebar row</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

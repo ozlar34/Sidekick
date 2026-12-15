@@ -88,6 +88,8 @@ struct NoteRowView: View {
     @Binding var selectedID: UUID?
     /// While searching: the note's first line that matches, shown under the title.
     var snippet: String? = nil
+    /// Shows why a move did not work.
+    var report: (String) -> Void = { _ in }
 
     @State private var isHovered = false
 
@@ -162,6 +164,17 @@ struct NoteRowView: View {
                     Task { try? await store.setPinned(note.id, true) }
                 }
             }
+            if !store.folders.isEmpty {
+                Menu("Move to") {
+                    ForEach(store.folders.filter { $0 != note.folder }, id: \.self) { name in
+                        Button(name) { move(to: name) }
+                    }
+                    if note.folder != nil {
+                        Divider()
+                        Button("Notes (No Folder)") { move(to: nil) }
+                    }
+                }
+            }
             Button("Delete", role: .destructive) {
                 // Compute successor from the CURRENT snapshot. store.notes is
                 // @MainActor + @Published; we read it synchronously here on the main
@@ -172,6 +185,15 @@ struct NoteRowView: View {
                     await MainActor.run { selectedID = successor }
                 }
             }
+        }
+    }
+}
+
+extension NoteRowView {
+    /// A pinned note stays pinned.
+    private func move(to folder: String?) {
+        Task { @MainActor in
+            do { try await store.place(note.id, in: folder, pinned: note.pinned, before: nil) } catch { report(NoteListView.message(for: error)) }
         }
     }
 }

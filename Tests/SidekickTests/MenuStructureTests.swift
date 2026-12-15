@@ -62,7 +62,7 @@ final class MenuStructureTests: XCTestCase {
         _ = install()
         let fileSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?.submenu
         XCTAssertNotNil(fileSubmenu, "File submenu must exist (MENU-01)")
-        XCTAssertEqual(fileSubmenu?.items.count, 3, "File has 3 items: New Note, hidden New Note (⌘T), Reload Notes")
+        XCTAssertEqual(fileSubmenu?.items.count, 4, "File has 4 items: New Note, hidden New Note (⌘T), New Folder, Reload Notes")
 
         let newNote = fileSubmenu?.items[0]
         XCTAssertEqual(newNote?.title, "New Note", "MENU-01 title")
@@ -76,7 +76,12 @@ final class MenuStructureTests: XCTestCase {
         XCTAssertEqual(newNoteTab?.isHidden, true, "the File menu shows New Note once")
         XCTAssertEqual(newNoteTab?.allowsKeyEquivalentWhenHidden, true, "a hidden item needs this to keep its shortcut")
 
-        let reload = fileSubmenu?.items[2]
+        let newFolder = fileSubmenu?.items[2]
+        XCTAssertEqual(newFolder?.title, "New Folder")
+        XCTAssertEqual(newFolder?.keyEquivalent, "n")
+        XCTAssertEqual(newFolder?.keyEquivalentModifierMask, [.command, .shift], "⇧⌘N")
+
+        let reload = fileSubmenu?.items[3]
         XCTAssertEqual(reload?.title, "Reload Notes", "KBD-02 title")
         XCTAssertEqual(reload?.keyEquivalent, "r", "KBD-02 ⌘R")
         XCTAssertEqual(reload?.keyEquivalentModifierMask, .command, "KBD-02 modifier is .command only")

@@ -10,6 +10,9 @@ A user makes a new note, names it with the title field (the title is the file na
 - `note-undo-delete` ⌘Z right after a delete (nothing typed since) brings the note and file back.
 - `note-pin` Note > Pin keeps a note at the top.
 
+- `note-drag` dragging a row changes its place: between notes (blue line), onto a folder (outline), onto the "Notes" heading (out of its folder), onto "Pinned" or a pinned note (pins it). A folder row drags over other folders.
+- `folder-new` the folder button or ⇧⌘N makes `New Folder` on disk and opens its name field; Return renames, Escape keeps the name and the panel open.
+
 ## How to get to it (user POV)
 
 - New: ⌘N, File > New Note, or the `+` button at the top of the sidebar.
@@ -31,7 +34,10 @@ Preconditions:
 - **Rename (`note-rename`).** `sk.call("POST", "/focus", {"target": "title"})`, then type the title with System Events (`osascript -e 'tell application "System Events" to keystroke "Verify title"'`), only after the frontmost check below. Wait for a note with title `Verify title` and for `Verify title.md` in `skv.NOTES`; `Untitled.md` must be gone.
 - **Proof.** Screenshot after each step, plus `sorted(os.listdir(skv.NOTES))` before and after, written to the evidence folder.
 
+- **Drag (`note-drag`).** `/click` with `drag_to` does not do it: a drag session follows the real pointer. Post `CGEvent`s (move, down, about 40 small drag steps, up) at screen points, and ask Oguz first, because this takes the mouse. A posted drag works over ssh on the MBP. `/screenshot` answers during the drag, so the mark can be captured before the release. Proof: `/state` (`folders`, order of `notes[].filename`), the file's new path, `.sidekick-order.json`.
+
 ## Gotchas
+- A drag that starts but never marks a row: the bundle's `Info.plist` does not declare the type `com.oguzoral.sidekick.sidebar-row` (`UTExportedTypeDeclarations`).
 
 - New, delete and undo-delete gave these results in a probe on 2026-12-09, without captured evidence. Rename and pin were not driven.
 - `/type` and `/key` go to the note text only, so the title needs System Events keystrokes. Those go to the frontmost app. First check `osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true'` equals the pid in `$TMPDIR/sidekick-debug/verify.pid` and `sk.state()["panelIsKey"]` is true. If not, report `note-rename` as not verified; do not type.

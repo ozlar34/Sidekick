@@ -148,6 +148,7 @@ final class DebugHarness {
     private func state() throws -> [String: Any] {
         var out: [String: Any] = [:]
         let store = app.store
+        out["folders"] = store?.folders ?? []
         out["notes"] = (store?.notes ?? []).map { n -> [String: Any] in
             ["id": n.id.uuidString, "title": n.title, "filename": n.filename, "bodyLength": (n.body as NSString).length]
         }

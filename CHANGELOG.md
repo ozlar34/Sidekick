@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Folders. A folder in the sidebar is a real folder in your notes folder, one level deep: folders you already have there show up, and Shift+Cmd+N makes a new one. Deleting a folder keeps its notes.
+- Drag a note to change its place, to put it in a folder or take it out, or to pin it. Drag a folder to change its place.
+
 ## [1.6.0] - 2026-12-15
 
 ### Added

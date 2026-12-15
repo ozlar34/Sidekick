@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // File submenu (D-M-03) — MENU-01 + KBD-02
         let fileItem = NSMenuItem()
-        let fileMenu = NSMenu(title: "File")
+        let fileMenu = PlainCommandMenu(title: "File")   // ⇧⌘N must reach New Folder, not New Note
 
         let newNoteItem = NSMenuItem(
             title: "New Note",
@@ -113,6 +113,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         newNoteTabItem.isHidden = true
         newNoteTabItem.allowsKeyEquivalentWhenHidden = true
         fileMenu.addItem(newNoteTabItem)
+
+        let newFolderItem = NSMenuItem(
+            title: "New Folder",
+            action: #selector(newFolder(_:)),
+            keyEquivalent: "n"
+        )
+        newFolderItem.keyEquivalentModifierMask = [.command, .shift]
+        newFolderItem.target = self
+        fileMenu.addItem(newFolderItem)
 
         let reloadItem = NSMenuItem(
             title: "Reload Notes",
@@ -541,6 +550,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// File > New Folder (⇧⌘N). The sidebar's list makes it and starts its rename.
+    @objc func newFolder(_ sender: Any?) {
+        guard panelController.panel?.isVisible == true else { return }   // the shortcut does not ask for validation
+        panelController.panelState.newFolderRequest += 1
+    }
+
     /// File > Reload Notes (⌘R). KBD-02. Mirrors the existing sidebar-footer
     /// refresh button (SidebarView.swift:62-64).
     /// Edit > Find > Search All Notes (⇧⌘F): puts the caret in the sidebar's search field.
@@ -669,6 +684,7 @@ extension AppDelegate: NSUserInterfaceValidations {
 
         switch action {
         case #selector(newNote(_:)),
+             #selector(newFolder(_:)),
              #selector(reloadNotes(_:)):
             return panelVisible                                   // D-V-05 + D-U-01
 
@@ -742,7 +758,7 @@ extension AppDelegate {
     }
 }
 
-/// The Edit menu answers Command plus a letter only. AppKit also matches Command-Shift-X, -C, -V and -A to the plain
+/// The File and Edit menus. The Edit menu answers Command plus a letter only. AppKit also matches Command-Shift-X, -C, -V and -A to the plain
 /// items (their key equivalent is lowercase), and Edit comes before Format, so Command-Shift-X cut text instead of
 /// reaching Format > Strikethrough. With Shift held the Edit menu declines, except for Redo (Command-Shift-Z) and
 /// the Find items that state Shift in their mask (Command-Shift-G, Command-Shift-F). AppKit would match those to the
@@ -758,10 +774,9 @@ final class PlainCommandMenu: NSMenu {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The submenu item whose key is `key` with Shift stated in its mask.
+    /// The item, in this menu or a submenu, whose key is `key` with Shift stated in its mask.
     private func shiftedItem(for key: String) -> NSMenuItem? {
-        items.lazy.compactMap { $0.submenu?.items.first {
-            $0.keyEquivalent == key && $0.keyEquivalentModifierMask.contains(.shift)
-        } }.first
+        func states(_ item: NSMenuItem) -> Bool { item.keyEquivalent == key && item.keyEquivalentModifierMask.contains(.shift) }
+        return items.first(where: states) ?? items.lazy.compactMap { $0.submenu?.items.first(where: states) }.first
     }
 }

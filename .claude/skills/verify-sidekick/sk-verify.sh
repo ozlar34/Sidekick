@@ -18,7 +18,7 @@ pid_exe()  { ps -o comm= -p "$1" 2>/dev/null; }
 # True when the pid runs the scratch debug bundle (compared by file identity, so /T//x and /T/x are equal).
 is_ours()  { local e; e=$(pid_exe "$1"); [[ -n "$e" && -e "$e" && "$e" -ef "$EXE" ]]; }
 locked()   { ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked" = Yes'; }
-md_count() { ls "${1:-$S/notes}" 2>/dev/null | grep -c '\.md$'; }   # top-level .md files = the notes the store must list
+md_count() { (cd "${1:-$S/notes}" 2>/dev/null && find . -maxdepth 2 -type f -name '*.md' -not -path '*/.*' | grep -c .); }   # top level and its folders = the notes the store must list
 state()    { curl -s -m 5 "$URL/state"; }
 field()    { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d, "len": len}))' "$1"; }
 

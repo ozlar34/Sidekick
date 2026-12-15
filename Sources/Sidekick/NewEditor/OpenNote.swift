@@ -185,6 +185,14 @@ final class OpenNote: ObservableObject {
 
     func retrySave() async { await flush() }
 
+    /// The store moved the file (to another folder, or with its folder). The title follows when the move had to change
+    /// it (that name was taken there), except over a title the user is typing.
+    func fileMoved(to url: URL, title newTitle: String) {
+        fileURL = url
+        if title == baselineTitle { title = newTitle }
+        baselineTitle = newTitle
+    }
+
     /// The title field was committed (Return or focus left it): rename now.
     func commitTitle() async { await flush() }
 

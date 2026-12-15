@@ -21,4 +21,8 @@ final class PanelState: ObservableObject {
     @Published var searchQuery: String = ""
     /// Goes up by one each time Search All Notes (⇧⌘F) asks the sidebar to focus its search field.
     @Published var searchFocusRequest: Int = 0
+    /// Goes up by one each time New Folder (⇧⌘N, or the sidebar's folder button) asks the list to make a folder.
+    @Published var newFolderRequest: Int = 0
+    /// The folder whose name is a text field in the sidebar.
+    @Published var renamingFolder: String? = nil
 }

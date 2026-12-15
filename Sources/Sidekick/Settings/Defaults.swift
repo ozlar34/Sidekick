@@ -46,6 +46,8 @@ enum Defaults {
     /// The last selected note, by filename (a note's id only lives for one session).
     static let lastSelectedNoteFilename = "lastSelectedNoteFilename"
     static let sidebarWidth = "sidebarWidth"
+    /// The folders the user closed in the sidebar, joined with "/" (no folder name holds one).
+    static let collapsedFolders = "collapsedFolders"
     static let showInDock = "showInDock"
     /// Pills show the linked site's icon, fetched from the site (off by default: it contacts every linked site).
     static let showSiteIcons = "showSiteIcons"

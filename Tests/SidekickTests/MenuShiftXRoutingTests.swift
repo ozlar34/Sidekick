@@ -61,6 +61,14 @@ final class MenuShiftXRoutingTests: XCTestCase {
         }
     }
 
+    /// File: Command-Shift-N must not run New Note, which has the same letter and comes first.
+    func testNewFolderAndNewNoteShortcuts() {
+        XCTAssertEqual(picked("n", code: 45, shift: true), "New Folder")
+        XCTAssertEqual(picked("n", code: 45, shift: false), "New Note")
+        XCTAssertEqual(picked("t", code: 17, shift: false), "New Note")
+        XCTAssertEqual(picked("r", code: 15, shift: false), "Reload Notes")
+    }
+
     /// Edit > Find: Command-Shift-G must get past the Edit menu's Shift filter to Find Previous.
     func testFindShortcuts() {
         XCTAssertEqual(picked("f", code: 3, shift: false), "Find…")

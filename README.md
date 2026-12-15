@@ -12,7 +12,9 @@ Sidekick is a notes panel for macOS. Press a global shortcut and a panel slides 
 - A rich-text editor over plain markdown. Formatting shows as formatting, not as markers: bold, italic, underline, strikethrough, inline code, links, headings, lists, checklists, quotes, dividers, code blocks and tables.
 - Your files stay as you wrote them. A block you did not touch is saved byte for byte, so your markdown keeps its spelling (`__bold__`, `*` bullets, CRLF line endings).
 - One `.md` file per note, in a folder you choose. A note's title is its file name. Changes made by other apps show up in the panel.
-- A sidebar to switch, pin, reorder and delete notes. Deleted notes go to the Trash, and Undo brings one back.
+- A sidebar to switch, pin and delete notes, and to drag them into the order you want.
+- Folders, one level deep. Each one is a real folder on disk, so Finder and other apps show the same structure.
+- Deleted notes go to the Trash, and Undo brings one back.
 - Search all notes, and find in the open note.
 - Native macOS app (Swift, SwiftUI and AppKit). No Electron, no web view.
 
@@ -53,6 +55,7 @@ Notes are saved in `~/Library/Application Support/Sidekick` until you choose ano
 | Show or hide the panel (anywhere) | ⌃⌥⌘N |
 | Hide the panel (first closes the find bar or clears a search) | Escape |
 | New note | ⌘N or ⌘T |
+| New folder | ⇧⌘N |
 | Reload notes from the folder | ⌘R |
 | Search all notes | ⇧⌘F |
 | Find in note, next, previous | ⌘F, ⌘G, ⇧⌘G |

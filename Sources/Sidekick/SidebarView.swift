@@ -89,6 +89,13 @@ struct SidebarView: View {
                             .foregroundStyle(.primary)
                         Spacer()
                         SettingsButton()
+                        Button { panelState.newFolderRequest += 1 } label: {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("New Folder (⇧⌘N)")
+                        .accessibilityLabel("New Folder")
                         Button(action: createNote) {
                             Image(systemName: "plus")
                                 .font(.system(size: 14, weight: .medium))
@@ -106,7 +113,8 @@ struct SidebarView: View {
 
                     Divider()
 
-                    NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: panelState.searchQuery)
+                    NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: $panelState.searchQuery,
+                                 newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder)
                 }
             }
             .frame(width: PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth))
