@@ -199,7 +199,7 @@ struct NoteListView: View {
 
     static func message(for error: Error) -> String {
         if case NoteStoreError.folderHoldsOtherFiles = error {
-            return "The folder holds files that are not notes, so it was not deleted. Open the notes folder in Finder to see them."
+            return "The folder holds other files, maybe hidden ones, so it was not deleted. Open the notes folder in Finder to see them (⇧⌘. shows hidden files)."
         }
         return error.localizedDescription
     }

@@ -353,7 +353,10 @@ final class NoteStore: ObservableObject {
         let nextName = notes.first { $0.id == next }?.filename
         let position = arranged.firstIndex { $0.filename == nextName } ?? arranged.count
         arranged.insert(.init(filename: name, pinned: pinned), at: position)
-        try await saveOrder(arranged)
+        do { try await saveOrder(arranged) } catch {
+            await applyDisk()   // the file may have moved: show it where it is
+            throw error
+        }
         await applyDisk()
     }
 
@@ -413,16 +416,20 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    /// Deletes a folder but no note: its notes move to the top level first, then the empty folder goes to the Trash.
+    /// Deletes a folder but no file: its notes move to the top level first, then the empty folder is removed.
     /// A folder that also holds other files stays as it is and `.folderHoldsOtherFiles` is thrown.
     func deleteFolder(_ name: String) async throws {
         try await serialized {
             guard self.folders.contains(name) else { return }
             guard try await !self.io.holdsOtherFiles(name) else { throw NoteStoreError.folderHoldsOtherFiles }
-            for note in self.notes where note.folder == name { _ = try await self.moveImpl(note.id, to: nil) }
-            // Again, now that the notes are out: a note another app wrote meanwhile must not go to the Trash with it.
-            guard try await self.io.isEmptyFolder(name) else { throw NoteStoreError.folderHoldsOtherFiles }
-            try await self.io.trashFolder(name)
+            await self.applyDisk()   // a note another app wrote a moment ago moves out too
+            do {
+                for note in self.notes where note.folder == name { _ = try await self.moveImpl(note.id, to: nil) }
+                try await self.io.removeEmptyFolder(name)
+            } catch {
+                await self.applyDisk()   // show what did move
+                throw error
+            }
             try await self.saveFolderOrder(self.folders.filter { $0 != name })
         }
     }

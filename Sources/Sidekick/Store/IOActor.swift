@@ -156,21 +156,26 @@ actor IOActor {
         }
     }
 
-    /// True when the folder holds a visible item that is not one of its notes: an image, a deeper folder.
+    /// Files macOS makes by itself and makes again when they are gone.
+    private static let systemFiles: Set<String> = [".DS_Store", ".localized"]
+
+    /// True when the folder holds anything, also hidden, that is not one of its notes: an image, a deeper folder, a dotfile.
     func holdsOtherFiles(_ name: String) throws -> Bool {
+        let items = Set(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path))
+        let noteFiles = Set(try notes(in: name).map { NotePath.leaf(of: $0.filename) })
+        return !items.subtracting(noteFiles).subtracting(Self.systemFiles).isEmpty
+    }
+
+    /// Removes a folder that holds nothing. `rmdir` refuses a folder with anything in it, so a file another app writes
+    /// at the last moment is never removed with it.
+    func removeEmptyFolder(_ name: String) throws {
         let url = folder.appendingPathComponent(name)
-        let visible = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        return visible.count != (try notes(in: name)).count
-    }
-
-    func isEmptyFolder(_ name: String) throws -> Bool {
-        try FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent(name), includingPropertiesForKeys: nil,
-                                                    options: [.skipsHiddenFiles]).isEmpty
-    }
-
-    /// Moves the folder, with whatever is still in it, to the Trash.
-    func trashFolder(_ name: String) throws {
-        _ = try trash(folder.appendingPathComponent(name))
+        for file in Self.systemFiles { unlink(url.appendingPathComponent(file).path) }
+        if rmdir(url.path) != 0 {
+            let code = errno
+            if code == ENOTEMPTY || code == EEXIST { throw NoteStoreError.folderHoldsOtherFiles }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
     }
 
     // MARK: - Order file

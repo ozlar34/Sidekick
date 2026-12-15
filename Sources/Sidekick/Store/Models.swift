@@ -60,6 +60,6 @@ enum NoteStoreError: Error, Equatable {
     case conflict
     /// The store has no note with this id.
     case unknownNote
-    /// The folder still holds something that is not a note of the list (an image, a deeper folder).
+    /// The folder still holds something that is not a note of the list (an image, a deeper folder, a hidden file).
     case folderHoldsOtherFiles
 }

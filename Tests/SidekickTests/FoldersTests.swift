@@ -87,7 +87,7 @@ final class FoldersTests: XCTestCase {
         XCTAssertEqual(names(store), ["Work/A.md", "Work/Top.md", "Work/B.md", "Work/C.md"])
         XCTAssertEqual(try id("Work/Top.md", store), top)
         XCTAssertFalse(exists("Top.md"))
-        XCTAssertEqual(open.fileURL.lastPathComponent, "Top.md")
+        XCTAssertEqual(open.fileURL.path, folder.url.appendingPathComponent("Work/Top.md").path)
         open.content.reload(markdown: "top\n")
         _ = try await store.save(top, title: "Renamed", body: "more\n", baseline: Data("top\n".utf8))
         XCTAssertEqual(text("Work/Renamed.md"), "more\n", "a rename stays in the folder")
@@ -210,16 +210,56 @@ final class FoldersTests: XCTestCase {
     }
 
     func testDeleteFolderWithOtherFilesChangesNothing() async throws {
-        try write("Work/A.md"); try write("Work/photo.png"); try write("Home/Deep/B.md")
+        try write("Work/A.md"); try write("Work/photo.png"); try write("Home/Deep/B.md"); try write("Dots/C.md"); try write("Dots/.draft")
         let store = try makeStore()
         await store.reload()
-        for name in ["Work", "Home"] {
+        for name in ["Work", "Home", "Dots"] {
             do { try await store.deleteFolder(name); XCTFail("must not delete \(name)") } catch {
                 XCTAssertEqual(error as? NoteStoreError, .folderHoldsOtherFiles)
             }
         }
-        XCTAssertTrue(exists("Work/A.md") && exists("Work/photo.png") && exists("Home/Deep/B.md"))
-        XCTAssertEqual(store.folders, ["Home", "Work"])
+        XCTAssertTrue(exists("Work/A.md") && exists("Work/photo.png") && exists("Home/Deep/B.md") && exists("Dots/C.md") && exists("Dots/.draft"))
+        XCTAssertEqual(store.folders, ["Dots", "Home", "Work"])
+    }
+
+    func testDeleteFolderTakesOutANoteTheStoreHasNotSeenYet() async throws {
+        try write("Work/A.md", "a\n"); try write("Work/.DS_Store")
+        let store = try makeStore()
+        await store.reload()
+        try write("Work/Late.md", "late\n")
+        try await store.deleteFolder("Work")
+        XCTAssertEqual([text("A.md"), text("Late.md")], ["a\n", "late\n"])
+        XCTAssertFalse(exists("Work"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: bin.url.path), [], "nothing went to the Trash")
+    }
+
+    func testRemovingAFolderRefusesAFileWrittenAtTheLastMoment() async throws {
+        try write("Work/Late.md", "late\n")
+        let io = IOActor(folder: folder.url)
+        do { try await io.removeEmptyFolder("Work"); XCTFail("must refuse") } catch {
+            XCTAssertEqual(error as? NoteStoreError, .folderHoldsOtherFiles)
+        }
+        XCTAssertEqual(text("Work/Late.md"), "late\n")
+    }
+
+    func testUnsavedTextFollowsAFolderRenameAndDelete() async throws {
+        try write("Work/A.md", "a\n")
+        let store = try makeStore()
+        await store.reload()
+        let open = try XCTUnwrap(store.openNote(try id("Work/A.md", store), scheduler: ManualScheduler()))
+        let host = NewEditorHost(note: open)
+        host.type("one ")
+        XCTAssertTrue(open.isDirty)
+        try await store.renameFolder("Work", to: "Jobs")
+        await open.flush()
+        XCTAssertEqual(text("Jobs/A.md"), "one a\n")
+        host.type("two ")
+        XCTAssertTrue(open.isDirty)
+        try await store.deleteFolder("Jobs")
+        await open.flush()
+        XCTAssertEqual(text("A.md"), "one two a\n")
+        XCTAssertFalse(open.hasConflict)
+        XCTAssertFalse(exists("Work") || exists("Jobs"))
     }
 
     // MARK: Other apps
