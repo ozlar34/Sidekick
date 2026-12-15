@@ -102,6 +102,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         newNoteItem.target = self
         fileMenu.addItem(newNoteItem)
 
+        // ⌘T also makes a new note, the way ⌘T opens a new tab in a browser. The item is hidden so the
+        // File menu shows New Note once; allowsKeyEquivalentWhenHidden keeps its shortcut working.
+        let newNoteTabItem = NSMenuItem(
+            title: "New Note",
+            action: #selector(newNote(_:)),
+            keyEquivalent: "t"
+        )
+        newNoteTabItem.target = self
+        newNoteTabItem.isHidden = true
+        newNoteTabItem.allowsKeyEquivalentWhenHidden = true
+        fileMenu.addItem(newNoteTabItem)
+
         let reloadItem = NSMenuItem(
             title: "Reload Notes",
             action: #selector(reloadNotes(_:)),

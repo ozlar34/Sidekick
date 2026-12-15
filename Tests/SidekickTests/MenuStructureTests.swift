@@ -62,14 +62,21 @@ final class MenuStructureTests: XCTestCase {
         _ = install()
         let fileSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?.submenu
         XCTAssertNotNil(fileSubmenu, "File submenu must exist (MENU-01)")
-        XCTAssertEqual(fileSubmenu?.items.count, 2, "File has exactly 2 items: New Note, Reload Notes")
+        XCTAssertEqual(fileSubmenu?.items.count, 3, "File has 3 items: New Note, hidden New Note (⌘T), Reload Notes")
 
         let newNote = fileSubmenu?.items[0]
         XCTAssertEqual(newNote?.title, "New Note", "MENU-01 title")
         XCTAssertEqual(newNote?.keyEquivalent, "n", "MENU-01 ⌘N")
         XCTAssertEqual(newNote?.keyEquivalentModifierMask, .command, "MENU-01 modifier is .command only")
 
-        let reload = fileSubmenu?.items[1]
+        let newNoteTab = fileSubmenu?.items[1]
+        XCTAssertEqual(newNoteTab?.action, newNote?.action, "⌘T runs the same action as ⌘N")
+        XCTAssertEqual(newNoteTab?.keyEquivalent, "t", "⌘T")
+        XCTAssertEqual(newNoteTab?.keyEquivalentModifierMask, .command)
+        XCTAssertEqual(newNoteTab?.isHidden, true, "the File menu shows New Note once")
+        XCTAssertEqual(newNoteTab?.allowsKeyEquivalentWhenHidden, true, "a hidden item needs this to keep its shortcut")
+
+        let reload = fileSubmenu?.items[2]
         XCTAssertEqual(reload?.title, "Reload Notes", "KBD-02 title")
         XCTAssertEqual(reload?.keyEquivalent, "r", "KBD-02 ⌘R")
         XCTAssertEqual(reload?.keyEquivalentModifierMask, .command, "KBD-02 modifier is .command only")
