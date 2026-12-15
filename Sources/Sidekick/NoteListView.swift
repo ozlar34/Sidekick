@@ -77,7 +77,7 @@ struct NoteListView: View {
             ForEach(store.folders, id: \.self) { name in
                 folderRow(name)
                 if isOpen(name) {
-                    ForEach(notes(in: name)) { draggableRow($0).padding(.leading, 14) }
+                    ForEach(notes(in: name)) { draggableRow($0) }
                 }
             }
             if pinnedNotes.isEmpty && store.folders.isEmpty {
@@ -113,7 +113,8 @@ struct NoteListView: View {
     }
 
     private func heading(_ title: String, _ target: SidebarRow) -> some View {
-        Text(title)
+        SidebarSectionLabel(title: title)
+            .padding(.leading, 8)   // a List section header sits further left than its rows: line it up with the note titles
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .modifier(dropTarget(target))

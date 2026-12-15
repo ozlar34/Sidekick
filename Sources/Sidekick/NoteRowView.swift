@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import NoteDocument
 import SwiftUI
@@ -93,10 +94,13 @@ struct NoteRowView: View {
 
     @State private var isHovered = false
 
-    // The row's selection and hover fill: one rounded shape, accent for the selected row, faint primary on hover.
-    private static let highlightCornerRadius: CGFloat = 6
-    private static let highlightOpacity: Double = 0.22
+    // The row's selection and hover fill: one rounded shape. The selected row is a raised card (white in light mode,
+    // a lighter gray in dark mode) on the sidebar's frosted surface; hover is a faint primary.
+    private static let highlightCornerRadius: CGFloat = 7
     private static let hoverOpacity: Double = 0.06
+    private static let cardColor = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.13) : .white
+    })
 
     private var isSelected: Bool { note.id == selectedID }
 
@@ -126,31 +130,23 @@ struct NoteRowView: View {
                 }
             }
 
-            // One line: the time, then the preview (or the search snippet), cut with "…".
-            HStack(spacing: 6) {
-                if let time {
-                    Text(time)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                Text(detail ?? "No additional text")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+            // Two lines: the time, then the preview (or the search snippet), cut with "…".
+            (Text(time.map { $0 + "  " } ?? "").foregroundColor(.secondary)
+                + Text(detail ?? "No additional text").foregroundColor(Color(nsColor: .tertiaryLabelColor)))
+                .font(.system(size: 11))
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.leading, 6)
         .padding(.trailing, 6)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Self.highlightCornerRadius)
-                .fill(isSelected ? Color.accentColor.opacity(Self.highlightOpacity)
-                      : isHovered ? Color.primary.opacity(Self.hoverOpacity) : Color.clear)
+                .fill(isSelected ? Self.cardColor : isHovered ? Color.primary.opacity(Self.hoverOpacity) : Color.clear)
+                .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 1.5, y: 1)
         )
         .onHover { isHovered = $0 }
         .help(note.title.isEmpty ? "Untitled" : note.title)

@@ -11,7 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - The note title is smaller, so a longer title fits before it ends in "…", and it no longer competes with a heading in the note. Point at a cut title to read it in full.
-- The selected note in the sidebar is easier to see.
+- A new sidebar look: Pinned, each folder and Notes are sections with small headings, and each folder has a colour dot. A note shows two lines of its text, and the selected note is a raised card.
+- Under the note title, a line says when the note was last edited and which folder it is in. The title and toolbar area has the same white as the text.
 - "No Note Selected" has a New Note button, and "No Matches" has a Clear Search button. The tooltip of the + button shows Cmd+N.
 
 ## [1.6.0] - 2026-12-15

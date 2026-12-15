@@ -82,7 +82,18 @@ struct EditorPaneView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 14)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 0)
+
+                // When the note was last saved and which folder it is in.
+                if let meta = Self.meta(for: note) {
+                    Text(meta)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 2)
+                }
 
                 // Formatting toolbar: its commands act on the note document through the editor view.
                 FormattingToolbarView(
@@ -94,7 +105,8 @@ struct EditorPaneView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             }
-            .background(Color(.controlBackgroundColor))
+            // The same white as the text below: one surface, and the hairline marks where the toolbar ends.
+            .background(Color(.textBackgroundColor))
             // The hairline under the zone: in light mode the zone and the body are both white, so without it
             // nothing marks where the toolbar ends.
             .overlay(alignment: .bottom) {
@@ -157,6 +169,13 @@ struct EditorPaneView: View {
         .onChange(of: store.externallyChangedIDs) { _, _ in
             autoReloadIfSafe()
         }
+    }
+
+    /// "Edited 14:02 · Trips": the note's last change, and its folder when it is in one. Nil for a note never saved.
+    static func meta(for note: Note) -> String? {
+        guard let modified = note.modified else { return note.folder }
+        let edited = "Edited " + NoteRowFormatting.formattedModifiedTime(modified)
+        return note.folder.map { edited + " · " + $0 } ?? edited
     }
 
     // MARK: - Title commit
