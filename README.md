@@ -52,7 +52,7 @@ Notes are saved in `~/Library/Application Support/Sidekick` until you choose ano
 | --- | --- |
 | Show or hide the panel (anywhere) | ⌃⌥⌘N |
 | Hide the panel (first closes the find bar or clears a search) | Escape |
-| New note | ⌘N |
+| New note | ⌘N or ⌘T |
 | Reload notes from the folder | ⌘R |
 | Search all notes | ⇧⌘F |
 | Find in note, next, previous | ⌘F, ⌘G, ⇧⌘G |
@@ -77,8 +77,8 @@ Cut, copy, paste and select all use the usual ⌘X, ⌘C, ⌘V and ⌘A. Deletin
 
 - No account, no telemetry, no analytics, no crash reports.
 - Your notes are files in your folder. Sidekick sends them nowhere.
-- The current release (1.5.2) makes no network requests.
-- The next release adds one optional request: the setting "Show Site Icons in Links" (off by default). When you turn it on, Sidekick asks each linked site for `https://<site>/favicon.ico`, without cookies, and keeps the icon in your Caches folder (`~/Library/Caches`), not in your notes. Links to addresses on your local network never get an icon or a request.
+- By default, Sidekick makes no network requests.
+- One setting makes requests: "Show Site Icons in Links" (off by default). When you turn it on, Sidekick asks each linked site for `https://<site>/favicon.ico`, without cookies, and keeps the icon in your Caches folder (`~/Library/Caches`), not in your notes. Links to addresses on your local network never get an icon or a request.
 - A ⌘-click on a link opens it in your default browser.
 
 ## Updating

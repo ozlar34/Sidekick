@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-15
+
 ### Added
 - Rich text pasted from a web page or a mail keeps its links.
 - Pasting an address onto selected text makes it a link, and Cmd+K on selected text fills the Address field with an address you copied.
@@ -91,7 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A sidebar to switch, pin, reorder and delete notes (deleted notes go to the Trash), and a resizable panel.
 - A formatting toolbar, a Format menu with shortcuts, a menu bar icon and a Settings window for the shortcut.
 
-[Unreleased]: https://github.com/ozlar34/Sidekick/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/ozlar34/Sidekick/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/ozlar34/Sidekick/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/ozlar34/Sidekick/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/ozlar34/Sidekick/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/ozlar34/Sidekick/compare/v1.4...v1.5.0
