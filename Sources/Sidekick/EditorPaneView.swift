@@ -27,8 +27,9 @@ struct EditorPaneView: View {
     // would discard edits.
     @State private var hasPendingEdits: Bool = false
 
-    /// The title's size: a body H1 is 28 semibold, so the title is 28 bold and leads by weight.
-    private static let titleSize: CGFloat = 28
+    /// The title's size. It names the note in the header zone; it does not compete with the note's own text (a
+    /// body H1 is 28), and at 22 a longer title fits the narrow editor before it ends in "…".
+    private static let titleSize: CGFloat = 22
 
     /// The open note owns the text: nothing about it passes through view state.
     @ViewBuilder private var editorBody: some View {
@@ -66,6 +67,8 @@ struct EditorPaneView: View {
                     onCommit: commitTitle
                 )
                     .frame(height: Self.titleSize + 10)
+                    // A title cut with "…" can still be read in full.
+                    .help(localTitle)
                     .onChange(of: localTitle) { _, newValue in
                         // Skip the onAppear / note-switch reseed — it would
                         // re-write the same body to disk and bump mtime.

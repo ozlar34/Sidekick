@@ -237,8 +237,11 @@ final class NoteLayoutManager: NSLayoutManager {
            ns.character(at: characterIndexForGlyph(at: g)) != 0x0A { return frag.minY + location(forGlyphAt: g).y }
         // An empty line (only its line break, or no glyph at all in the last paragraph): AppKit gives no usable
         // glyph position, so this is where the baseline of text in the 20 pt line box would be.
+        // The line box starts below the paragraph's space before (a list row has some).
+        let style = glyph.flatMap { g in g < numberOfGlyphs ? textStorage?.attribute(.paragraphStyle, at: characterIndexForGlyph(at: g), effectiveRange: nil) as? NSParagraphStyle : nil }
+            ?? NoteBuffer.paragraphStyle(for: tailKind)
         let f = NoteBuffer.numberFont
-        return frag.minY + 20 - (defaultLineHeight(for: f) - defaultBaselineOffset(for: f))
+        return frag.minY + style.paragraphSpacingBefore + 20 - (defaultLineHeight(for: f) - defaultBaselineOffset(for: f))
     }
 
     /// Text indent of the empty last paragraph.

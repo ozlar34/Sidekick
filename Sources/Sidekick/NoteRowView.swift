@@ -95,7 +95,7 @@ struct NoteRowView: View {
 
     // The row's selection and hover fill: one rounded shape, accent for the selected row, faint primary on hover.
     private static let highlightCornerRadius: CGFloat = 6
-    private static let highlightOpacity: Double = 0.15
+    private static let highlightOpacity: Double = 0.22
     private static let hoverOpacity: Double = 0.06
 
     private var isSelected: Bool { note.id == selectedID }

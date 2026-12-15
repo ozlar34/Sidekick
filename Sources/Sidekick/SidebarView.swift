@@ -101,7 +101,7 @@ struct SidebarView: View {
                                 .font(.system(size: 14, weight: .medium))
                         }
                         .buttonStyle(.borderless)
-                        .help("New Note")
+                        .help("New Note (⌘N)")
                         .accessibilityLabel("New Note")
                     }
                     .padding(.horizontal, 12)
@@ -142,7 +142,8 @@ struct SidebarView: View {
                         // Notes exist but none selected (stale UUID mid-reassignment, or
                         // transient between delete → onChange reassign).
                         EmptyStateView(symbol: "sidebar.left", title: "No Note Selected",
-                                       message: "Pick a note from the sidebar.")
+                                       message: "Pick a note from the sidebar.",
+                                       action: (label: "New Note (⌘N)", perform: createNote))
                             .background(Color(.textBackgroundColor))
                     }
                 }

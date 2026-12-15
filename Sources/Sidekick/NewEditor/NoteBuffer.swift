@@ -265,6 +265,10 @@ enum NoteBuffer {
     /// Where the text of a numbered item starts: the number and the same gap whatever the number of digits.
     static func numberIndent(for text: String) -> CGFloat { numberWidth(text) + numberGap }
 
+    /// Space before and after a list row (bullet, numbered, checklist).
+    static let listBefore: CGFloat = 4
+    static let listAfter: CGFloat = 3
+
     /// Paragraph style of `kind`; a numbered item takes the gutter its own number needs (`numberText`, e.g. `10.`).
     static func paragraphStyle(for kind: BlockKind, numberText: String? = nil) -> NSParagraphStyle {
         func style(_ line: CGFloat, _ spacing: CGFloat, indent: CGFloat = 0, before: CGFloat = 0) -> NSParagraphStyle {
@@ -278,8 +282,10 @@ enum NoteBuffer {
         case .fence: return style(20, 8, before: 8)   // room for the background's own padding
         case .table: return style(26, 8, before: 8)
         case .quote: return style(20, 1, indent: indent(for: kind))
-        case .numbered: return style(20, 7, indent: numberText.map(numberIndent(for:)) ?? indent(for: kind))
-        case .bullet, .checklist: return style(20, 7, indent: indent(for: kind))   // list rows have air between them
+        // List rows have 7 pt of air between them, split before and after, so a list sits as far from the text
+        // above it as from the text below it (all 7 after put it close under a paragraph and far above the next one).
+        case .numbered: return style(20, listAfter, indent: numberText.map(numberIndent(for:)) ?? indent(for: kind), before: listBefore)
+        case .bullet, .checklist: return style(20, listAfter, indent: indent(for: kind), before: listBefore)
         case .heading(let level): return level == 1 ? style(32, 4) : level == 2 ? style(26, 3) : style(22, 2)
         }
     }

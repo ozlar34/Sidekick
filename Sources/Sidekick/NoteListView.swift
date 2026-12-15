@@ -53,7 +53,8 @@ struct NoteListView: View {
         .overlay {
             if matches.isEmpty {
                 EmptyStateView(symbol: "magnifyingglass", title: "No Matches",
-                               message: "No note holds every word you typed.", compact: true)
+                               message: "No note holds every word you typed.",
+                               action: (label: "Clear Search", perform: { query = "" }), compact: true)
             }
         }
     }

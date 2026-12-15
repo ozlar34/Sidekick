@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Folders. A folder in the sidebar is a real folder in your notes folder, one level deep: folders you already have there show up, and Shift+Cmd+N makes a new one. Deleting a folder keeps its notes.
 - Drag a note to change its place, to put it in a folder or take it out, or to pin it. Drag a folder to change its place.
 
+### Changed
+- The note title is smaller, so a longer title fits before it ends in "…", and it no longer competes with a heading in the note. Point at a cut title to read it in full.
+- A list has the same space above it as below it.
+- The selected note in the sidebar is easier to see.
+- "No Note Selected" has a New Note button, and "No Matches" has a Clear Search button. The tooltip of the + button shows Cmd+N.
+
 ## [1.6.0] - 2026-12-15
 
 ### Added
