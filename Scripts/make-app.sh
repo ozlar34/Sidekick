@@ -65,8 +65,15 @@ mkdir -p "$RESOURCES_DIR"
 # Copy binary
 cp "$BINARY" "$MACOS_DIR/Sidekick"
 
-# Copy app icon
-cp "Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+# Copy the app icon and the menu bar icon (1x and 2x template images).
+# Without the template images AppDelegate falls back to an SF Symbol, so a missing one fails the build.
+for ICON in AppIcon.icns StatusBarIconTemplate.png StatusBarIconTemplate@2x.png; do
+    if [ ! -f "Resources/$ICON" ]; then
+        echo "Missing Resources/$ICON — run Scripts/generate_icon.py, then build again."
+        exit 1
+    fi
+    cp "Resources/$ICON" "$RESOURCES_DIR/$ICON"
+done
 
 # Copy SPM-generated resource bundles (e.g. KeyboardShortcuts localizations).
 # Without these, Bundle.module traps when dependencies with resources init.
