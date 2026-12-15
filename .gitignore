@@ -7,8 +7,10 @@ xcuserdata/
 DerivedData/
 Package.resolved
 
-# Claude Code agent scratch (local-only)
-.claude/
+# Claude Code agent scratch (local-only); .claude/skills/ is tracked (how to verify the app)
+.claude/*
+!.claude/skills/
+.claude/skills/**/__pycache__/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 .claude/agent-memory/

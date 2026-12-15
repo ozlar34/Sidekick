@@ -5,13 +5,11 @@ import Dispatch
 /// Debounces bursts (150ms) and bridges vnode events to an `AsyncStream<FolderEvent>`.
 ///
 /// Pattern sources:
-///   - RESEARCH.md §Pattern 1 (Directory watcher with AsyncStream bridge)
 ///   - SwiftRocks: dispatchsource-detecting-changes-in-files-and-folders-in-swift
 ///   - GianniCarlo/DirectoryWatcher (O_EVTONLY + cancelHandler protocol)
 ///
 /// IMPORTANT: watches the *parent directory*, never individual files, because
 /// atomic writes replace the file inode and destroy per-file watchers.
-/// See RESEARCH.md Anti-Patterns.
 /// What the watcher compares between two looks at the folder: per `.md` file, its change time and size.
 enum FolderSnapshot {
     struct Stamp: Equatable {
@@ -53,7 +51,7 @@ final class FolderWatcher {
     private var debounceWorkItem: DispatchWorkItem?
     private var snapshot: [String: FolderSnapshot.Stamp] = [:]
     private var continuation: AsyncStream<FolderEvent>.Continuation?
-    private let debounce: DispatchTimeInterval = .milliseconds(150)  // RESEARCH.md Pattern 1 — 150ms coalesces atomic-write burst
+    private let debounce: DispatchTimeInterval = .milliseconds(150)  // 150ms coalesces the burst of an atomic write
 
     init(url: URL) {
         self.url = url
@@ -109,7 +107,7 @@ final class FolderWatcher {
         // If folder itself was renamed/deleted, the source is now stale.
         // Caller (NoteStore) receives .mayHaveChanged, runs reconcile,
         // discovers folder is gone, and calls start() again after recreating it.
-        // (Phase 5 handles the user-facing missing-folder case.)
+        // (NoteStore handles the user-facing missing-folder case.)
     }
 
     deinit { stop() }

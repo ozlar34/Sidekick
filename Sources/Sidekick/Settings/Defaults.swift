@@ -1,8 +1,4 @@
-/// UserDefaults key constants for Phase 5 / v1.3 settings.
-///
-/// Pattern sources:
-///   - RESEARCH.md §Code Examples "UserDefaults Keys (new in Phase 5)"
-///   - CONTEXT.md: SET-03, P-04, WS-01
+/// UserDefaults key constants for the settings.
 import Foundation
 
 /// The panel's sizes in points: the defaults of a first launch and the limits of the two drag handles. One home, so the
@@ -53,7 +49,7 @@ enum Defaults {
     static let showInDock = "showInDock"
     /// Pills show the linked site's icon, fetched from the site (off by default: it contacts every linked site).
     static let showSiteIcons = "showSiteIcons"
-    // launchAtLogin is NOT stored in UserDefaults — read from SMAppService.mainApp.status (RESEARCH Pitfall 1)
+    // launchAtLogin is NOT stored in UserDefaults — read from SMAppService.mainApp.status
     // hotkey stored automatically by KeyboardShortcuts library
 
     /// Fixed UserDefaults suite for the notes-folder location, shared across

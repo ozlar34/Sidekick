@@ -1,9 +1,8 @@
 /// Standalone NSWindow hosting the SwiftUI SettingsView.
 ///
 /// Pattern sources:
-///   - RESEARCH.md §Pattern 4 (Settings NSWindow)
-///   - RESEARCH.md Pitfall 4 (isReleasedWhenClosed = false)
-///   - CONTEXT.md: S-02 (standalone NSWindow, not popover/sheet)
+///   - a standalone NSWindow, not a popover or sheet
+///   - isReleasedWhenClosed = false, so closing the window does not free it under the controller
 ///   - PanelController.swift (analog — both own an NSWindow hosting SwiftUI via NSHostingView)
 import AppKit
 import SwiftUI

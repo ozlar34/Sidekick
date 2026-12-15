@@ -15,7 +15,7 @@ struct EditorPaneView: View {
     /// Publishes the editor's text view (toolbar commands, focus) and what the toolbar shows for the caret.
     @StateObject private var editorController = EditorController()
 
-    // F-10: title is an NSViewRepresentable wrapping NSTextField so we can
+    // The title is an NSViewRepresentable wrapping NSTextField so we can
     // intercept Tab via NSTextFieldDelegate.control(_:textView:doCommandBy:).
     // SwiftUI's .onKeyPress(.tab) on TextField does not fire on macOS — the
     // underlying NSTextField field editor consumes Tab as `insertTab:` for
@@ -190,7 +190,7 @@ struct EditorPaneView: View {
         }
     }
 
-    // MARK: - External changes (Phase 5: banner trigger instead of silent reload)
+    // MARK: - External changes (banner trigger instead of silent reload)
 
     /// Silently reload the open note from disk when an external change arrived
     /// and there's nothing local to lose. If the user has unsaved edits the

@@ -33,7 +33,7 @@ struct NoteListView: View {
     }
 
     private var allNotes: some View {
-        // NAV-01 fix: List(selection:) is backed by NSTableView, which
+        // List(selection:) is backed by NSTableView, which
         // absorbs the first click as a first-responder/focus event in a
         // .nonactivatingPanel — so the first click never reached the
         // selection binding. A plain List + per-row .onTapGesture handles
@@ -73,11 +73,11 @@ struct NoteListView: View {
             }
         }
         .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)   // RESEARCH Pitfall 5 — let sidebar vibrancy show through
+        .scrollContentBackground(.hidden)   // let sidebar vibrancy show through
         .animation(.easeInOut(duration: 0.15), value: selectedID)
     }
 
-    // WR-02 fix: the row body (NoteRowView + selection-highlight background +
+    // The row body (NoteRowView + selection-highlight background +
     // contentShape + onTapGesture) was previously duplicated verbatim across
     // three ForEach blocks. Extracting a single builder keeps styling and tap
     // behaviour in one place, so a future change cannot diverge between pinned

@@ -2,10 +2,6 @@
 /// Launch at Login.
 ///
 /// Pattern sources:
-///   - CONTEXT.md: S-03 (five-row flat form), S-05 (conflict warning), LL-01 (SMAppService)
-///   - UI-SPEC.md: Copywriting Contract + Settings Window interaction contract
-///   - RESEARCH.md §Pattern 2 (SMAppService), §Pattern 1 (KeyboardShortcuts)
-///   - REQUIREMENTS.md: HOTKEY-06 (conflict warning)
 ///   - SidebarView.swift (analog — top-level SwiftUI view with @AppStorage)
 import SwiftUI
 import KeyboardShortcuts
@@ -13,7 +9,7 @@ import ServiceManagement
 import AppKit
 import Carbon.HIToolbox
 
-// HOTKEY-06: Check whether a shortcut matches any system-reserved hotkey using Carbon CopySymbolicHotKeys.
+// Check whether a shortcut matches any system-reserved hotkey using Carbon CopySymbolicHotKeys.
 // KeyboardShortcuts.Shortcut.isTakenBySystem is internal; replicate the check here using the same Carbon API.
 // Carbon modifier mask bits (from HIToolbox/Events.h): cmdKey=256, shiftKey=512, optionKey=2048, controlKey=4096.
 // We normalize by masking to just these four bits so minor variant bits don't cause false negatives.
@@ -43,7 +39,7 @@ struct SettingsView: View {
     @AppStorage(Defaults.showSiteIcons) private var showSiteIcons: Bool = false
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
-    // HOTKEY-06: Conflict detection state.
+    // Conflict detection state.
     @State private var conflictAppName: String? = nil
     @State private var previousShortcut: KeyboardShortcuts.Shortcut? = nil
 
@@ -100,7 +96,7 @@ struct SettingsView: View {
         }
     }
 
-    // HOTKEY-06: handle shortcut change; if system-taken, revert and surface warning.
+    // Handle shortcut change; if system-taken, revert and surface warning.
     private func handleShortcutChange(_ newShortcut: KeyboardShortcuts.Shortcut?) {
         guard let shortcut = newShortcut else {
             conflictAppName = nil

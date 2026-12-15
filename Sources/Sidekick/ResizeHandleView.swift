@@ -1,9 +1,6 @@
 /// 6pt-wide NSViewRepresentable drag zone on the left edge of the panel.
 ///
-/// Pattern sources:
-///   - RESEARCH.md §Pattern 3 (Left-Edge Drag Handle)
-///   - RESEARCH.md Pitfall 2 (NSCursor reset by SwiftUI — must use cursorUpdate override)
-///   - CONTEXT.md: P-01..P-06
+/// SwiftUI resets NSCursor, so the resize cursor must be set in a cursorUpdate override.
 import AppKit
 import SwiftUI
 

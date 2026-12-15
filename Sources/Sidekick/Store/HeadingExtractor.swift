@@ -1,9 +1,7 @@
 /// Finds the first `# ` or `## ` line in a markdown body.
 ///
-/// Pattern source: RESEARCH.md §Pattern 4 (Heading extraction)
-///
 /// Known limitation: false-positive on `#` lines inside fenced code blocks
-/// (acceptable for Phase 2 per RESEARCH.md edge cases).
+/// (accepted).
 import Foundation
 
 enum HeadingExtractor {

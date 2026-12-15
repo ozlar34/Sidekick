@@ -5,7 +5,7 @@ import AppKit
 /// local Escape monitor in `PanelController` receives key events; `canBecomeMain`
 /// stays `false` so the panel never claims main-window status.
 ///
-/// Pattern source: RESEARCH.md §Pattern 3 / Cindori tutorial / StandingDeskTimer MenuPanel.
+/// Pattern source: Cindori tutorial.
 final class SidekickPanel: NSPanel, NSWindowDelegate {
     override var canBecomeKey: Bool { true }   // required so Escape reaches us
     override var canBecomeMain: Bool { false } // stays a utility window
@@ -14,7 +14,7 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
     /// did. Set by PanelController.
     var undoDeleteIfPending: (() -> Bool)?
 
-    /// G-05: nonactivating panels bypass Cocoa's global menu-bar key-equivalent
+    /// Nonactivating panels bypass Cocoa's global menu-bar key-equivalent
     /// dispatcher — Cmd+Z / Cmd+Shift+Z / Cmd+Q reach the *previously active*
     /// app's menu bar, not ours. Manually scan NSApp.mainMenu so items like
     /// Undo/Redo/Cut/Copy/Paste/Quit route to our first responder (the
@@ -31,7 +31,7 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// F-08: nonactivating panels carry a private window-server tag that the
+    /// Nonactivating panels carry a private window-server tag that the
     /// input-services daemon uses to route IME / Character Viewer events.
     /// That tag goes stale across hide/show and after the system input
     /// services route through another window. Re-activating the text view's
@@ -46,7 +46,7 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    /// F-07/F-08: discard any in-flight marked-text composition when the
+    /// Discard any in-flight marked-text composition when the
     /// panel resigns key. Without this, a half-committed IME run can persist
     /// into the next show and interact badly with the picker's stale
     /// replacementRange (handled separately on the textView side).

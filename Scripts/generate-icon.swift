@@ -6,25 +6,22 @@
 // produce Resources/AppIcon.icns. Single-file Swift script with zero third-
 // party deps (AppKit + CoreGraphics only).
 //
-// Source pattern: 06-RESEARCH.md §Code Examples Pattern 1 (lines 226-308)
-// + Pattern 2 (lines 312-329) iconset filename ↔ pixel-size contract.
-// + Pitfall 2 fix: explicit exit(Int32(task.terminationStatus)) gate after
-//   iconutil so silent partial-icns failures (wrong pixel size, missing PNG)
-//   do not pass.
+// An explicit exit(Int32(task.terminationStatus)) gate after iconutil keeps
+// silent partial-icns failures (wrong pixel size, missing PNG) from passing.
 //
-// Tunables — see CONTEXT ICON-02, ICON-03 (locked decisions).
+// Tunables:
 //   - symbolName: SF Symbol name. Swap here to retune the icon.
 //   - accentTop / accentBottom: vertical-gradient endpoints (sky → deep blue,
 //     macOS-native accent-blue family).
 //
 // Geometry constants (locked):
-//   - cornerRadius = size * 0.2237  (community squircle approximation; Pitfall 4)
+//   - cornerRadius = size * 0.2237  (community squircle approximation)
 //   - symbolPointSize = size * 0.55, weight = .medium, tint white
 
 import AppKit
 import CoreGraphics
 
-// --- Tunables (ICON-02, ICON-03) ---
+// --- Tunables ---
 let symbolName = "note.text"
 let accentTop = NSColor(calibratedRed: 0.20, green: 0.55, blue: 0.98, alpha: 1.0)   // sky blue
 let accentBottom = NSColor(calibratedRed: 0.10, green: 0.35, blue: 0.88, alpha: 1.0) // deep blue
@@ -40,8 +37,8 @@ func renderIcon(size: Int) -> Data? {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
-    // Rounded-square background — ~22.37% for the macOS squircle approximation
-    // (see Pitfall 4 in 06-RESEARCH.md). Apple's true shape is a continuous-
+    // Rounded-square background — ~22.37% for the macOS squircle approximation.
+    // Apple's true shape is a continuous-
     // curvature Bézier, but a plain cornerRadius of ~0.2237 × side is
     // visually acceptable for a personal app and matches what most OSS
     // projects use.
@@ -79,7 +76,7 @@ try? FileManager.default.createDirectory(at: iconset, withIntermediateDirectorie
 // Pairs of (filename, pixelSize) — matches the macOS iconset contract exactly.
 // NOTE: pixel size differs from the point size in the filename
 // (e.g. icon_16x16@2x.png MUST be 32×32 px). Misnaming → silent iconutil
-// failure (Pitfall 2).
+// failure.
 let pairs: [(String, Int)] = [
     ("icon_16x16.png", 16),   ("icon_16x16@2x.png", 32),
     ("icon_32x32.png", 32),   ("icon_32x32@2x.png", 64),
@@ -105,8 +102,7 @@ task.arguments = ["-c", "icns", "-o", "Resources/AppIcon.icns", iconset.path]
 task.launch()
 task.waitUntilExit()
 
-// DELTA vs RESEARCH.md Pattern 1: explicit non-zero exit gate so silent
-// partial-icns failures (Pitfall 2) do not pass. Pattern 1 omits this check.
+// Explicit non-zero exit gate so silent partial-icns failures do not pass.
 if task.terminationStatus != 0 {
     print("iconutil failed with exit code \(task.terminationStatus)")
     exit(Int32(task.terminationStatus))

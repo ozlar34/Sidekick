@@ -5,12 +5,7 @@ import SwiftUI
 /// Owns the `SidekickPanel` lifecycle: lazy creation, slide-in/slide-out
 /// animation, panel-scoped Escape monitor, and screen-under-cursor anchoring.
 ///
-/// Pattern sources:
-///   - RESEARCH.md §Slide-In Animation / §Screen-Under-Cursor Frame / §Escape Handler
-///   - StandingDeskTimer/Sources/StandingDeskTimer/AppDelegate.swift:332-338 (NSHostingView)
-///   - StandingDeskTimer/Sources/StandingDeskTimer/AppDelegate.swift:374-390 (Escape monitor)
-///
-/// IN-07: `@MainActor`-isolated because `toggle()`, `resizePanel(to:)`,
+/// `@MainActor`-isolated because `toggle()`, `resizePanel(to:)`,
 /// `saveWidth()`, `slideIn(to:)`, and `installDismissHandlers()` all touch
 /// `NSPanel` / `NSEvent` / `NSAnimationContext`, which must run on the main
 /// thread. KeyboardShortcuts delivers callbacks on main today, so this works
@@ -32,7 +27,7 @@ final class PanelController {
         let saved = UserDefaults.standard.double(forKey: Defaults.panelWidth)
         return PanelSizes.panelWidth(saved > 0 ? saved : PanelSizes.defaultPanelWidth)
     }()
-    private let slideDuration: TimeInterval = 0.20 // CONTEXT.md locks 200ms
+    private let slideDuration: TimeInterval = 0.20 // 200ms slide
 
     // MARK: - Public API
 
@@ -83,7 +78,7 @@ final class PanelController {
 
     /// Just off the right edge of ALL screens — used as slide-in start and slide-out end.
     ///
-    /// Multi-monitor correctness (P7-BUG-01): The start x must be beyond every
+    /// Multi-monitor correctness: The start x must be beyond every
     /// connected display's right edge. Using only the target screen's `frame.maxX`
     /// is insufficient — when the target is not the rightmost display, `frame.maxX`
     /// is the LEFT edge of the next monitor, so the panel starts visibly on the
@@ -106,7 +101,7 @@ final class PanelController {
         let initialFrame = anchoredFrame()
         let panel = SidekickPanel(contentRect: initialFrame)
 
-        // IN-01: AppDelegate only registers the hotkey when the NoteStore is
+        // AppDelegate only registers the hotkey when the NoteStore is
         // non-nil, so this precondition is enforced at app startup. The
         // fatalError message is sufficient for crash-log diagnosis; the prior
         // NSLog was dead text that never appeared outside of the crash trace.

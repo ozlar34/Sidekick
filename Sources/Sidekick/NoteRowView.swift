@@ -70,7 +70,7 @@ enum NoteRowFormatting {
         return monthDayYearFormatter.string(from: date)
     }
 
-    /// G-03: Successor-selection rule for post-delete reassignment.
+    /// Successor-selection rule for post-delete reassignment.
     /// - Returns: next note's id if the deleted note is not last; previous note's
     ///   id if the deleted note was last; nil if the deleted note was the only
     ///   one OR not in the list.
@@ -163,7 +163,7 @@ struct NoteRowView: View {
                 }
             }
             Button("Delete", role: .destructive) {
-                // G-03: compute successor from the CURRENT snapshot. store.notes is
+                // Compute successor from the CURRENT snapshot. store.notes is
                 // @MainActor + @Published; we read it synchronously here on the main
                 // thread before the async delete mutates it.
                 let successor = NoteRowFormatting.successorID(afterDeleting: note.id, in: store.notes)

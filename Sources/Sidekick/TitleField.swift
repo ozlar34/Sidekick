@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Bridge handle for `TitleField`. Holds a weak reference to the underlying
 /// NSTextField so EditorPaneView can pull focus to the title from outside —
-/// e.g. when Shift-Tab fires from the body editor (F-04 counterpart) or when
+/// e.g. when Shift-Tab fires from the body editor or when
 /// a fresh empty note mounts (`seedFocusForCurrentNote`).
 ///
 /// Mirrors `EditorController`'s shape: `@MainActor`, ObservableObject,
@@ -28,7 +28,7 @@ final class TitleFieldController: ObservableObject {
 /// field editor intercepts Tab as `insertTab:` to drive focus traversal
 /// (`selectNextKeyView:`) before SwiftUI's gesture layer sees the keystroke.
 /// Wrapping NSTextField directly lets us hook `control(_:textView:doCommandBy:)`
-/// and route Tab to a callback (F-10).
+/// and route Tab to a callback.
 struct TitleField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String

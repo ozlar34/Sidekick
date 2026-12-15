@@ -1,8 +1,6 @@
 /// Global hotkey registration wrapping the KeyboardShortcuts library.
 ///
 /// Pattern sources:
-///   - RESEARCH.md §Pattern 1 (KeyboardShortcuts Integration)
-///   - CONTEXT.md: S-04 (replace Carbon with KeyboardShortcuts)
 ///   - HotkeyManager.swift (self-analog — public shape preserved so AppDelegate compiles unchanged)
 import Foundation
 import KeyboardShortcuts

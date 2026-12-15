@@ -160,7 +160,7 @@ struct SidebarView: View {
             } else if panelState.selectedNoteID == nil {
                 panelState.selectedNoteID = store.notes.first?.id
             }
-            // Check whether the configured notes folder exists (STORE-04 / MF-01)
+            // Check whether the configured notes folder exists
             let configured = Defaults.store.string(forKey: Defaults.notesFolder) ?? ""
             let folder = configured.isEmpty
                 ? StorageLocation.defaultNotesFolder
@@ -185,12 +185,12 @@ struct SidebarView: View {
         .onChange(of: store.folderMissing) { _, missing in
             if missing { showMissingFolderSheet = true }
         }
-        // IN-04: store.notes is empty on first appearance because
+        // store.notes is empty on first appearance because
         // applicationDidFinishLaunching kicks off reload() in a detached
         // Task. Without this, the last selected note can never be restored —
         // the onAppear contains(where:) check already failed against an
         // empty array. Restore on the first non-empty publish.
-        // G-03: guard relaxed to also reassign when selectedID references a
+        // Guard relaxed to also reassign when selectedID references a
         // UUID no longer in newNotes (post-delete or post-external-deletion
         // reconcile). Belt-and-suspenders on top of the NoteRowView delete
         // action's successor write — covers external deletions via watcher.

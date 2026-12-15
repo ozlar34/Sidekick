@@ -2,12 +2,6 @@
 /// its identity is the filename and its title is the filename without ".md". Pins and manual order
 /// live in the order file (`OrderFile`), which nothing else depends on. Exposes observable `notes`
 /// + `externalChanges`. All disk I/O delegated to `IOActor`.
-///
-/// Pattern sources:
-///   - RESEARCH.md §Architecture Patterns / §Code Examples "NoteStore wiring"
-///   - PATTERNS.md: analog PanelController (orchestrator style)
-///   - CONTEXT.md: API shape locked
-///   - RESEARCH.md §Pattern 1 (FolderWatcher integration, watcher restart on folder deletion)
 import Foundation
 import Combine
 
@@ -66,7 +60,7 @@ final class NoteStore: ObservableObject {
     ///   - folder: URL of the notes directory (created if absent).
     ///   - startWatcherImmediately: Pass `false` to skip FSEvent watcher
     ///     spin-up. Production callers always use the default `true`.
-    ///     DEBUG preview fixtures pass `false` per D-PF-04.
+    ///     DEBUG preview fixtures pass `false`.
     init(folder: URL, startWatcherImmediately: Bool = true,
          trash: (@Sendable (URL) throws -> URL?)? = nil,
          persistFolder: ((URL) -> Void)? = nil) throws {
@@ -95,7 +89,7 @@ final class NoteStore: ObservableObject {
 
     /// DEBUG-only convenience initializer for preview fixtures.
     /// Accepts pre-seeded notes and bypasses `startWatcher()` to avoid
-    /// disk I/O during Canvas preview rendering (D-PF-04).
+    /// disk I/O during Canvas preview rendering.
     /// Production code continues to use `init(folder:)` exclusively.
     #if DEBUG
     internal convenience init(folder: URL, seededNotes: [Note]) throws {
@@ -347,9 +341,9 @@ final class NoteStore: ObservableObject {
 
     /// `changedFiles` (from the watcher) limits which note files are read again; `nil` reads them all.
     private func reloadImpl(changedFiles: Set<String>?) async {
-        // Folder-deletion recovery (RESEARCH Pitfall 2):
+        // Folder-deletion recovery:
         // If the notes folder was deleted, publish folderMissing=true so the UI
-        // can react, then recreate it and restart the watcher (T-02-09 mitigation).
+        // can react, then recreate it and restart the watcher.
         var folderWasMissing = false
         if !FileManager.default.fileExists(atPath: folder.path) {
             folderWasMissing = true
@@ -387,7 +381,7 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    /// G-06: Repoint this NoteStore at a new folder URL without destroying
+    /// Repoint this NoteStore at a new folder URL without destroying
     /// its identity. Used by "Choose Folder..." / "Create Folder" flows so
     /// the running @ObservedObject bindings in the view hierarchy continue
     /// to work. Also writes UserDefaults inside rebind so the two sources

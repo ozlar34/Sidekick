@@ -10,8 +10,7 @@ import Combine
 /// var; see Sources/Sidekick/Store/NoteStore.swift:13-20). Unlike NoteStore
 /// which gates writes through methods (`create`, `update`, etc.) and keeps
 /// `@Published private(set)`, PanelState exposes writable `@Published var`
-/// because AppDelegate must mutate these properties from `@objc` handlers
-/// (see CONTEXT D-R-02 + D-R-01).
+/// because AppDelegate must mutate these properties from `@objc` handlers.
 ///
 /// Single source of truth replaces two prior local `@State` properties:
 ///   - `SidebarView.@State selectedID`   → `panelState.selectedNoteID`

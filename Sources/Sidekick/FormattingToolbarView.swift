@@ -45,7 +45,7 @@ struct FormattingToolbarView: View {
                 }
 
             // Apple Notes places the checklist button immediately right of
-            // the "Aa" trigger — single tap, no popover. ⌘⇧L parity (D-S-02
+            // the "Aa" trigger — single tap, no popover. ⌘⇧L parity (an
             // explicit modifier mask via the menu equivalent in AppDelegate).
             FormatButton(
                 systemName: "checklist",
