@@ -18,6 +18,9 @@ pid_exe()  { ps -o comm= -p "$1" 2>/dev/null; }
 # True when the pid runs the scratch debug bundle (compared by file identity, so /T//x and /T/x are equal).
 is_ours()  { local e; e=$(pid_exe "$1"); [[ -n "$e" && -e "$e" && "$e" -ef "$EXE" ]]; }
 locked()   { ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked" = Yes'; }
+# A sleeping display paints nothing, so every capture is black (seen on the Mini, which has no monitor).
+asleep()   { python3 -c 'import ctypes,ctypes.util as u; g=ctypes.cdll.LoadLibrary(u.find_library("CoreGraphics")); g.CGDisplayIsAsleep.restype=ctypes.c_bool; g.CGMainDisplayID.restype=ctypes.c_uint32; raise SystemExit(0 if g.CGDisplayIsAsleep(g.CGMainDisplayID()) else 1)'; }
+wake()     { caffeinate -u -t 2; }                       # declares user activity, which wakes the display
 md_count() { (cd "${1:-$S/notes}" 2>/dev/null && find . -maxdepth 2 -type f -name '*.md' -not -path '*/.*' | grep -c .); }   # top level and its folders = the notes the store must list
 state()    { curl -s -m 5 "$URL/state"; }
 field()    { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d, "len": len}))' "$1"; }
@@ -26,6 +29,7 @@ case "${1:-}" in
 launch)
   NOTES="${2:-$REPO/Scripts/debug-harness/fixtures}"
   if locked; then echo "FAIL: the screen is locked; the app cannot activate and captures are blank"; exit 1; fi
+  if asleep; then wake; asleep && { echo "FAIL: the display is asleep and did not wake; captures would be black"; exit 1; }; fi
   P=$(port_pid)
   if [[ -n "$P" ]] && ! is_ours "$P"; then
     echo "FAIL: port $PORT is held by pid $P ($(pid_exe "$P")), which this script did not start. Not touching it."; exit 1
@@ -48,6 +52,7 @@ doctor)
   ok()  { echo "ok    $1"; }
   bad() { echo "FAIL  $1"; RC=1; }
   locked && bad "screen is locked" || ok "screen unlocked"
+  asleep && bad "display is asleep, captures are black (fix: caffeinate -u -t 2)" || ok "display awake"
   P=$(port_pid)
   if [[ -z "$P" ]]; then bad "nothing listens on $PORT (run: $0 launch)"; exit 1; fi
   is_ours "$P" && ok "port $PORT owned by the scratch debug bundle (pid $P)" || bad "port $PORT owned by pid $P: $(pid_exe "$P") — not our instance, do not drive it"
