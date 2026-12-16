@@ -5,7 +5,7 @@
 import AppKit
 import SwiftUI
 
-/// Formatting toolbar shown under the title. Buttons call `perform` (provided by EditorPaneView), which hands the
+/// Formatting toolbar shown as a bar under the note text. Buttons call `perform` (provided by EditorPaneView), which hands the
 /// command to the editor view; the active styles come from the editor view's format state.
 struct FormattingToolbarView: View {
     /// Inline styles the toolbar shows as active (bold, italic, code, strikethrough, underline).
@@ -34,7 +34,7 @@ struct FormattingToolbarView: View {
     var body: some View {
         HStack(spacing: 2) {
             FormatPopoverTrigger(isOpen: $popoverShown)
-                .popover(isPresented: $popoverShown, arrowEdge: .bottom) {
+                .popover(isPresented: $popoverShown, arrowEdge: .top) {
                     FormattingPopoverView(
                         perform: perform,
                         activeHeadingLevel: activeHeadingLevel,

@@ -48,11 +48,8 @@ struct EditorPaneView: View {
                 ConflictBannerView(openNote: open)
             }
 
-            // Header chrome: title + formatting toolbar grouped on a slightly
-            // tinted surface (controlBackgroundColor) so they read as one
-            // input zone distinct from the writing area below. A hairline
-            // Divider closes off the zone — Mac-native treatment that frames
-            // the orphaned "Aa" button without visually shouting.
+            // Header: the title and the "Edited" line, on the same white as the text. The formatting toolbar is
+            // a bar at the bottom of the editor.
             VStack(spacing: 0) {
                 // Title field — discrete, replaces the v1.2 first-line auto-H1.
                 // Padding aligns horizontally with the editor's text inset so the title and body text
@@ -94,40 +91,32 @@ struct EditorPaneView: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, 2)
                 }
-
-                // Formatting toolbar: its commands act on the note document through the editor view.
-                FormattingToolbarView(
-                    perform: perform,
-                    activeHeadingLevel: editorController.activeHeadingLevel,
-                    activeLinePrefix: editorController.activeLinePrefix,
-                    activeInlineKinds: editorController.activeInlineKinds
-                )
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
             }
-            // The same white as the text below: one surface, and the hairline marks where the toolbar ends.
+            .padding(.bottom, 6)
+            // The same white as the text below: title and text read as one page.
             .background(Color(.textBackgroundColor))
-            // The hairline under the zone: in light mode the zone and the body are both white, so without it
-            // nothing marks where the toolbar ends.
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Color(.separatorColor)).frame(height: 1).allowsHitTesting(false)
-            }
 
             if let open = store.openNote(note.id) {
                 OpenNoteStatusView(openNote: open)
             }
 
-            // Soft inset shadow at body top — replaces translucent Divider() that bled through panel vibrancy.
             editorBody
                 .background(Color(.textBackgroundColor))
+
+            // Formatting toolbar: a full-width bar under the text. Its commands act on the note document through
+            // the editor view. A hairline on top separates it from the text.
+            FormattingToolbarView(
+                perform: perform,
+                activeHeadingLevel: editorController.activeHeadingLevel,
+                activeLinePrefix: editorController.activeLinePrefix,
+                activeInlineKinds: editorController.activeInlineKinds
+            )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .background(Color(.windowBackgroundColor))
                 .overlay(alignment: .top) {
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 2)
-                    .allowsHitTesting(false)
+                    Rectangle().fill(Color(.separatorColor)).frame(height: 1).allowsHitTesting(false)
                 }
 
             // Save-failure toast, bottom of editor. Every note whose save failed counts, not only the one shown.
