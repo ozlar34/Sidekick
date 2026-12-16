@@ -114,7 +114,7 @@ struct NoteRowView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
                 Text(note.title.isEmpty ? "Untitled" : note.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -140,8 +140,9 @@ struct NoteRowView: View {
         }
         .padding(.leading, 6)
         .padding(.trailing, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
+        // 3 pt above and below: more notes fit in the sidebar; the card still has room around the text.
+        .padding(.top, 3)
+        .padding(.bottom, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Self.highlightCornerRadius)

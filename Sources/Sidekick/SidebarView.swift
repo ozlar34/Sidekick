@@ -60,7 +60,9 @@ struct SidebarView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+        // The grey box shows only while the field is in use; idle, only the magnifier and "Search" show.
+        .background(RoundedRectangle(cornerRadius: 6)
+            .fill(Color.primary.opacity(searchFocused || !panelState.searchQuery.isEmpty ? 0.06 : 0)))
         .onChange(of: panelState.searchFocusRequest) { _, _ in searchFocused = true }
     }
 
@@ -119,12 +121,8 @@ struct SidebarView: View {
                                  newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder)
                 }
             }
+            // No line at the edge: the grey sidebar against the white editor marks it.
             .frame(width: PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth))
-            .overlay(alignment: .trailing) {
-                Rectangle()
-                    .fill(Color(.separatorColor))
-                    .frame(width: 1)
-            }
             .overlay(alignment: .trailing) {
                 sidebarDividerHandle(panelWidth: panelWidth)
             }

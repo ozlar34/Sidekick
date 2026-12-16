@@ -114,7 +114,8 @@ struct EditorPaneView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
-                .background(Color(.windowBackgroundColor))
+                // The sidebar's surface: the panel's bottom edge reads as one strip with the sidebar.
+                .background(SidebarSurface())
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color(.separatorColor)).frame(height: 1).allowsHitTesting(false)
                 }
