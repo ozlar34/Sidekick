@@ -83,17 +83,20 @@ struct SidebarView: View {
             ZStack {
                 SidebarSurface()
                 VStack(spacing: 0) {
-                    HStack {
+                    // The three buttons are grey, so the "Notes" label is the one thing that stands out here.
+                    HStack(spacing: 12) {
                         Text("Notes")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
                         Spacer()
                         SettingsButton()
+                            .foregroundStyle(.secondary)
                         Button { panelState.newFolderRequest += 1 } label: {
                             Image(systemName: "folder.badge.plus")
                                 .font(.system(size: 13, weight: .medium))
                         }
                         .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
                         .help("New Folder (⇧⌘N)")
                         .accessibilityLabel("New Folder")
                         Button(action: createNote) {
@@ -101,6 +104,7 @@ struct SidebarView: View {
                                 .font(.system(size: 14, weight: .medium))
                         }
                         .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
                         .help("New Note (⌘N)")
                         .accessibilityLabel("New Note")
                     }
@@ -110,8 +114,6 @@ struct SidebarView: View {
                     searchField
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
-
-                    Divider()
 
                     NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: $panelState.searchQuery,
                                  newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder)
