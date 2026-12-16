@@ -11,7 +11,7 @@ A user types in the sidebar search field and the note list shows only the notes 
 
 ## How to get to it (user POV)
 
-- Click the "Search" field at the top of the sidebar and type.
+- Click the "Search Notes" field at the top of the sidebar and type.
 - Press ⌘⇧F.
 - Click the clear button in the field to end the search.
 
