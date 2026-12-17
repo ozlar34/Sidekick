@@ -9,17 +9,19 @@ Sidekick is a hotkey-summoned notes panel (Swift, SwiftUI + AppKit). Its debug b
 
 Limits, read first:
 - **Needs Xcode; check which Mac you are on.** Do not assume a machine: run `xcode-select -p` (it must point into Xcode.app). The Command Line Tools alone have no XCTest and no SwiftUI macros, so `swift build` and `swift test` fail without Xcode. The Mini (since 2026-12-16) and the work MacBook Air (since 2026-12-17) have Xcode 27.3; on both, `swift build`, `swift test`, `launch` and screenshots work. GitHub runs the full `swift test` after each push (`.github/workflows/test.yml`); check that run. The repo is public: never push a branch to GitHub only to get CI. *(Oguz, 2026-12-11; machine-neutral 2026-12-17)*
-- **Needs an unlocked console and an awake display.** With a locked screen the app cannot activate and captures are blank. A sleeping display (the Mini has no monitor) makes every capture black: `launch` wakes it with `caffeinate -u -t 2`; if it sleeps again during a run, run that again. `launch` and `doctor` check both.
+- **Headless by default: Oguz keeps his keyboard and screen.** `launch` starts the app with `--debug-headless` (`Sources/Sidekick/HeadlessMode.swift`): it opens in the background, never activates, the panel never becomes the system's key window (his typing keeps going to his own app), and every window it shows sits behind the desktop picture with clicks passing through. The harness hands its events to the windows directly, and window captures still work. `/state` says `"headless": true`; `doctor` fails if the app took focus. What headless cannot show: activation and focus behaviour (the summoned panel taking the first keystroke, `panelIsKey` from a real activation, the panel's level over other apps), real drags and the global hotkey. Run those with `launch --foreground`, and only after asking Oguz, because they take his keyboard, mouse or screen. *(Oguz, 2026-12-17)*
+- **Needs an unlocked console and an awake display.** With a locked screen captures are blank. A sleeping display (the Mini has no monitor) makes every capture black: `launch` wakes it with `caffeinate -u -t 2`; if it sleeps again during a run, run that again. `launch` and `doctor` check both.
 - **One debug instance at a time.** Port (4567), scratch bundle and notes copy are fixed. Do not start a second run in parallel.
 - **The installed Sidekick may stay open.** The debug copy has its own bundle id (`com.oguzoral.SidekickDebug`), so its preferences are separate, and it runs on a copy of the notes. Never drive, stop or reconfigure `/Applications/Sidekick.app`.
 
 ## Launch
 
 ```bash
-.claude/skills/verify-sidekick/sk-verify.sh launch          # optional arg: another notes folder
+.claude/skills/verify-sidekick/sk-verify.sh launch          # headless; optional arg: another notes folder
+.claude/skills/verify-sidekick/sk-verify.sh launch --foreground   # only for focus, drags, hotkey; ask Oguz first
 ```
 
-It runs `swift build` (debug), then `Scripts/debug-harness/debug-launch.sh`, which copies `Scripts/debug-harness/fixtures` to `$TMPDIR/sidekick-debug/notes`, wraps `.build/debug/Sidekick` in `$TMPDIR/sidekick-debug/SidekickDebug.app` and opens it with `--debug-port 4567 --debug-notes-folder <copy>`. Ready is the line `READY pid=… url=… notes=…`: the harness answers and the store has loaded its notes (not only "the process is up"). The panel is still hidden: `curl -s -X POST localhost:4567/summon` shows it.
+It runs `swift build` (debug), then `Scripts/debug-harness/debug-launch.sh`, which copies `Scripts/debug-harness/fixtures` to `$TMPDIR/sidekick-debug/notes`, wraps `.build/debug/Sidekick` in `$TMPDIR/sidekick-debug/SidekickDebug.app` and opens it in the background (`open -g`) with `--debug-headless --debug-port 4567 --debug-notes-folder <copy>`. Ready is the line `READY pid=… url=… notes=…`: the harness answers and the store has loaded its notes (not only "the process is up"). The panel is still hidden: `curl -s -X POST localhost:4567/summon` shows it.
 
 A folder outside the repo is used in place, not copied: pass only a throwaway folder (an empty one is valid and gives an app with no notes). Ready then means the store lists every `.md` file of that folder.
 
@@ -40,6 +42,9 @@ import sys; sys.path.insert(0, ".claude/skills/verify-sidekick"); import skv; fr
 sk.call("POST", "/summon")                      # show the panel
 n = skv.open_note("Plain paragraph first")      # select by title (case and hyphens ignored), waits for the editor
 skv.type_("text\n")                             # one real key event per character; "\n" is Return
+sk.call("POST", "/focus", {"target": "title"})  # or "search"; then type into that field:
+sk.call("POST", "/type", {"text": "New title", "to": "focused"})
+sk.call("POST", "/menu", {"path": ["Note", "Pin"]})                     # choose a menu item
 skv.key("b", "cmd")                             # menu shortcut; mods: cmd, shift, opt, ctrl
 skv.named("left", "shift")                      # return tab space delete forwarddelete escape left right up down home end
 sk.select(0, 5)                                 # set the selection (location, length)
@@ -56,24 +61,29 @@ Harness endpoints (JSON; full list at the top of `Sources/Sidekick/Debug/DebugHa
 | `GET /glyphs` | per character: `index`, `x`, `fragment` (line rect), `hidden`; text-container coordinates for `/click` |
 | `POST /summon`, `/dismiss` | show or hide the panel (same path as the global hotkey) |
 | `POST /open {"id"}` or `{"none": true}` | select a note, or none |
-| `POST /key {"chars","mods"}` or `{"key","mods"}` | one real key press; with `cmd` it goes through the main menu |
+| `POST /key {"chars","mods"}` or `{"key","mods"}` | one real key press; with `cmd` it goes through the main menu; returns `route` (`menu`, `menu-headless`, `event`) |
 | `POST /type {"text"}` | real key presses into the editor |
+| `/key`, `/type` with `"to": "focused"` | to the field that has the caret (title or search after `/focus`) instead of the editor |
+| `/key`, `/type` with `"window": "settings"` or `"welcome"` | to that window's first responder (welcome: `{"key": "return"}` presses Start writing) |
+| `POST /menu {"path": ["Note", "Pin"]}` | chooses a main-menu item; refuses a disabled one |
 | `POST /click {"x","y","count","mods","drag_to"}` | real mouse click in the editor; returns the new `selection` |
 | `POST /select {"location","length"}` | set the selection directly (setup only, not a user path) |
 | `POST /set {"text"}` | replace the body with markdown (setup only) |
 | `POST /search {"query"}` | set the sidebar search text |
-| `POST /focus {"target":"title"}` | caret into the title field |
+| `POST /focus {"target":"title"}` or `{"target":"search"}` | caret into the title field, or the search field (as Find > Search Notes) |
 | `POST /delete` | Note > Delete on the selected note |
 | `POST /settings` | open Settings, returns its `windowNumber` |
 | `POST /appearance {"mode"}` | `light`, `dark` or `system`, for this app only |
-| `POST /screenshot {"path","region"}` | PNG of the panel; returns `inkFraction` (0 = nothing painted) |
+| `POST /screenshot {"path","region","window"}` | PNG of the panel (or `window`: `settings`, `welcome`); `path` must be absolute; returns `inkFraction` (0 = nothing painted) |
 
 Click a character: `g = {i["index"]: i for i in sk.glyphs()["glyphs"] if "fragment" in i}`, then `sk.click(g[21]["x"] + 1.5, g[21]["fragment"]["y"] + g[21]["fragment"]["h"] / 2)`. `sk.py sweep "<title>"` clicks every glyph of a note and reports caret mismatches.
 
-Other windows (Settings, the welcome window): capture with `screencapture -x -l <windowNumber> out.png`. The panel against the screen edge: `screencapture -x -R x,y,w,h out.png` (top-left origin; `windowFrame` is bottom-left origin).
+Other windows: `/screenshot` with `"window": "settings"` or `"welcome"` (headless they draw as inactive windows: grey title-bar buttons). The panel against the screen edge needs `--foreground`: `screencapture -x -R x,y,w,h out.png` (top-left origin; `windowFrame` is bottom-left origin); headless the screen shows the desktop there.
 
 Drive rules:
-- `/key` and `/type` always go to the note editor and need a shown note. Text for another field (title, search, Settings) needs System Events keystrokes, and those go to the frontmost app: first confirm the debug pid is frontmost and `panelIsKey` is true, otherwise do not type.
+- `/key` and `/type` go to the note editor unless `to`/`window` says otherwise. Never use System Events keystrokes, `cliclick` or posted `CGEvent`s in a headless run: they go to whatever app Oguz has in front. They are for `--foreground` runs only, after asking him, and after checking the debug pid is frontmost.
+- Headless, a ⌘ shortcut whose menu item acts on the first responder (Undo, Copy, Select All…) has no key window to act on, so the harness walks the panel's responder chain to the target, validates the item there and sends its action (`route: "menu-headless"`). Items with a fixed target (Format, Note, File) go through the main menu as usual.
+- ⌘C, ⌘X and ⌘V use the real system pasteboard, headless or not: they replace what Oguz copied.
 - `/select`, `/set`, `/search`, `/open` set state directly. Use them for setup. The behavior under proof must come from `/key`, `/type` or `/click`.
 - Check every visual change in `light` and `dark`.
 
@@ -109,9 +119,10 @@ Stops the pid that `launch` recorded (only if it still runs the scratch bundle; 
 - Redo is `sk.call("POST", "/key", {"chars": "Z", "mods": ["cmd", "shift"]})`, with a capital `Z`. `skv.key("z", "cmd", "shift")` matches Undo (⌘Z) in the menu, so it undoes a second time and looks like a redo that deletes text.
 - Delete moves the file to the system Trash. Undo it (`skv.key("z", "cmd")` right after) or expect a file of the copy in `~/.Trash`.
 - `--debug-port 0` is rejected. NSLog lines of the bundle launch do not reach `log show`: to read them run `.build/debug/Sidekick --debug-port 4567 --debug-notes-folder <scratch folder> 2>&1 | tee log.txt` (then stop that process by its pid).
+- `swift test` puts its editor windows behind the desktop too (`HeadlessMode.moveBehindDesktop`), so it does not show windows on Oguz's screen or take his keyboard. A new test that shows a window does the same.
 - `swift test` covers the note document, editor, open note and store without a screen. This skill proves the assembled app; it does not replace the tests.
 
 ## Helpers
 
-- `sk-verify.sh launch [notes-folder] | doctor | cleanup | evidence <slug>`: instance lifetime and the evidence folder (invocations above).
+- `sk-verify.sh launch [--foreground] [notes-folder] | doctor | cleanup | evidence <slug>`: instance lifetime and the evidence folder (invocations above).
 - `skv.py`: `note`, `open_note`, `wait`, `wait_file`, `key`, `named`, `type_`, `NOTES`, and `sk` (the raw driver: `call`, `state`, `glyphs`, `click`, `select`, `shot`).

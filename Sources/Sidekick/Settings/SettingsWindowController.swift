@@ -39,8 +39,9 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func show() {
+        HeadlessMode.hideIfOn(window)
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !HeadlessMode.isOn { NSApp.activate(ignoringOtherApps: true) }
         NSLog("[Sidekick] Settings window shown")
     }
 }

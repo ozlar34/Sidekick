@@ -7,7 +7,12 @@ import AppKit
 ///
 /// Pattern source: Cindori tutorial.
 final class SidekickPanel: NSPanel, NSWindowDelegate {
-    override var canBecomeKey: Bool { true }   // required so Escape reaches us
+    /// Required so Escape reaches us. Headless (debug harness) the panel never becomes the system's key window, so
+    /// the hardware keyboard keeps typing into the person's own app.
+    override var canBecomeKey: Bool { !HeadlessMode.isOn }
+    /// Headless the panel draws as the key window it would be (caret, selection colours, focus rings) while it is
+    /// shown, though it never takes the keyboard.
+    override var isKeyWindow: Bool { HeadlessMode.isOn ? isVisible : super.isKeyWindow }
     override var canBecomeMain: Bool { false } // stays a utility window
 
     /// Undoes the last delete when it is still the newest undoable action (nothing typed since); returns whether it

@@ -27,7 +27,14 @@ import Network
 ///   POST /key    {key,mods?} | {chars,mods?}    → real NSEvent key press
 ///   POST /type   {text}         → one key event per character
 ///   POST /select {location,length}              → programmatic caret placement
-///   POST /screenshot {path,region?}             → PNG of the panel (window pixels)
+///   POST /screenshot {path,region?,window?}     → PNG of the panel, or of the settings / welcome window
+///   POST /focus  {target: title|search}         → caret into the title or the search field
+///   POST /menu   {path: ["Note","Pin"]}         → choose a main-menu item
+///   /key and /type take `to: "focused"` (the first responder as it is) and `window: "settings"|"welcome"`.
+///
+/// With `--debug-headless` (see HeadlessMode) the app never activates and its windows sit behind the desktop, so a
+/// run does not take the person's keyboard or screen. Every endpoint works the same; events go to the windows
+/// directly.
 @MainActor
 final class DebugHarness {
 
@@ -108,6 +115,7 @@ final class DebugHarness {
             case ("POST", "/focus"):       return (200, try focus(req.json))
             case ("POST", "/delete"):      return (200, deleteSelected())
             case ("POST", "/settings"):    return (200, openSettings())
+            case ("POST", "/menu"):        return (200, try menu(req.json))
             default:                      return (404, ["error": "no route \(req.method) \(req.path)"])
             }
         } catch let e as HarnessError {
@@ -160,6 +168,7 @@ final class DebugHarness {
         out["panelVisible"] = panel?.isVisible ?? false
         out["panelIsKey"] = panel?.isKeyWindow ?? false
         out["appIsActive"] = NSApp.isActive
+        out["headless"] = HeadlessMode.isOn
         out["screens"] = NSScreen.screens.map { ["frame": rect($0.frame), "visible": rect($0.visibleFrame), "scale": $0.backingScaleFactor] }
         if let panel {
             out["windowFrame"] = rect(panel.frame)
@@ -288,10 +297,15 @@ final class DebugHarness {
         return ["deleted": app.panelController.panelState.selectedNoteID.map { $0.uuidString } ?? NSNull()]
     }
 
-    /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default).
+    /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default), or
+    /// in the sidebar's search field: `{"target": "search"}` (the same request as Find > Search Notes).
     private func focus(_ json: [String: Any]) throws -> [String: Any] {
         guard let panel else { throw fail("no panel") }
-        guard json["target"] as? String == "title" else { throw fail("target must be title") }
+        if json["target"] as? String == "search" {
+            app.panelController.panelState.searchFocusRequest += 1
+            return ["requested": "search"]
+        }
+        guard json["target"] as? String == "title" else { throw fail("target must be title or search") }
         guard let field = Self.findTitleField(in: panel.contentView) else { throw fail("title field not mounted") }
         panel.makeFirstResponder(field)
         if let editor = field.currentEditor() {

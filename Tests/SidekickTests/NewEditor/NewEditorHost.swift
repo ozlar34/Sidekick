@@ -21,6 +21,7 @@ final class NewEditorHost {
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
                           backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        HeadlessMode.moveBehindDesktop(window)   // drawn and key for the test, never seen on the person's screen
         window.contentView = scroll
         textView.load(markdown: markdown)
         textView.onMarkdownChange = { [unowned self] md in self.savedMarkdown = md }

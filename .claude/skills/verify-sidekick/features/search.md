@@ -31,5 +31,5 @@ Preconditions:
 
 - Not run yet. The expected results come from reading `SidebarView.swift` and `NoteSearch.swift`.
 - Search results are not in `/state`: the proof is the screenshot. Read it, do not only save it.
-- `/search` sets the query directly. It is not proof that typing in the field works; typing there needs System Events keystrokes with the frontmost check in [notes.md](./notes.md).
+- `/search` sets the query directly. It is not proof that typing in the field works; for that, `sk.call("POST", "/focus", {"target": "search"})`, then `sk.call("POST", "/type", {"text": "rule", "to": "focused"})` (`{"key": "return", "to": "focused"}` opens the first match).
 - Selecting a note that is not in the results clears the query (`SidebarView.swift`).

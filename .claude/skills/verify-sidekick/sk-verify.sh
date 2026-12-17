@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Launch, check and tear down the Sidekick debug instance for a verification run.
-#   sk-verify.sh launch [notes-folder]   build, start on a scratch copy of the fixtures, wait until usable
+#   sk-verify.sh launch [--foreground] [notes-folder]   build, start headless on a scratch copy of the fixtures, wait until usable
 #   sk-verify.sh doctor                  read-only: is the running instance worth driving?
 #   sk-verify.sh cleanup                 stop the instance this script started, remove scratch state (never evidence)
 #   sk-verify.sh evidence <slug>         make and print an evidence folder: .scratch/verify-evidence/<date>-<slug>
@@ -27,21 +27,24 @@ field()    { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys
 
 case "${1:-}" in
 launch)
+  # Headless by default: the app never activates and its windows sit behind the desktop, so the run leaves the
+  # person's keyboard and screen alone. --foreground only for what needs real focus (see SKILL.md).
+  MODE=headless; [[ "${2:-}" == --foreground ]] && { MODE=foreground; shift; }
   NOTES="${2:-$REPO/Scripts/debug-harness/fixtures}"
-  if locked; then echo "FAIL: the screen is locked; the app cannot activate and captures are blank"; exit 1; fi
+  if locked; then echo "FAIL: the screen is locked; captures are blank"; exit 1; fi
   if asleep; then wake; asleep && { echo "FAIL: the display is asleep and did not wake; captures would be black"; exit 1; }; fi
   P=$(port_pid)
   if [[ -n "$P" ]] && ! is_ours "$P"; then
     echo "FAIL: port $PORT is held by pid $P ($(pid_exe "$P")), which this script did not start. Not touching it."; exit 1
   fi
   (cd "$REPO" && swift build 2>&1 | tail -1) || exit 1
-  "$REPO/Scripts/debug-harness/debug-launch.sh" "$NOTES" $PORT || exit 1
+  "$REPO/Scripts/debug-harness/debug-launch.sh" "$NOTES" $PORT $MODE || exit 1
   case "$(cd "$NOTES" && pwd)" in "$REPO"/*) LIVE="$S/notes" ;; *) LIVE="$(cd "$NOTES" && pwd)" ;; esac   # in-repo folders are copied
   for i in {1..40}; do                                   # ready = harness answers AND the store lists every .md file
     P=$(port_pid)
     if [[ -n "$P" ]] && is_ours "$P" && [[ "$(state | field 'len(d["notes"])' 2>/dev/null)" == "$(md_count "$LIVE")" ]]; then
       echo "$P" > "$PIDFILE"
-      echo "READY pid=$P url=$URL notes=$LIVE"; exit 0
+      echo "READY pid=$P url=$URL notes=$LIVE mode=$MODE"; exit 0
     fi
     sleep 0.5
   done
@@ -67,7 +70,10 @@ doctor)
   else ok "notes folder: $FOLDER"; fi
   ST=$(state)
   if [[ -z "$ST" ]]; then bad "/state does not answer"; exit 1; fi
-  echo "$ST" | field '"ok    state: notes=%d panelVisible=%s appIsActive=%s editorMounted=%s" % (len(d["notes"]), d["panelVisible"], d["appIsActive"], d["editor"] is not None)'
+  echo "$ST" | field '"ok    state: notes=%d panelVisible=%s appIsActive=%s editorMounted=%s headless=%s" % (len(d["notes"]), d["panelVisible"], d["appIsActive"], d["editor"] is not None, d.get("headless"))'
+  if [[ "$(echo "$ST" | field 'd.get("headless")')" == True ]]; then
+    [[ "$(echo "$ST" | field 'd["appIsActive"]')" == False ]] && ok "headless: the app is not active" || bad "headless but the app is active: it took focus (cleanup, then launch again)"
+  fi
   [[ "$(echo "$ST" | field 'len(d["notes"])')" == "$(md_count "$FOLDER")" ]] || bad "store note count differs from the .md files in $FOLDER"
   exit $RC ;;
 

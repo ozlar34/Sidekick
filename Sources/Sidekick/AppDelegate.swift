@@ -678,7 +678,8 @@ extension AppDelegate: NSUserInterfaceValidations {
         if let target = formatTargetOverride?() {
             editorFocused = target.window?.firstResponder === target
         } else {
-            editorFocused = (NSApp.keyWindow === panel) && (panel?.firstResponder is NSTextView)
+            // `isKeyWindow` is `NSApp.keyWindow === panel`, except headless (debug harness), where the panel counts as key.
+            editorFocused = (panel?.isKeyWindow == true) && (panel?.firstResponder is NSTextView)
         }
         let hasSelection = panelController.panelState.selectedNoteID != nil
 

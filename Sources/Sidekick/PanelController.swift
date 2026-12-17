@@ -186,12 +186,16 @@ final class PanelController {
         // Note: menu-bar items and ⌘-shortcuts still function in .accessory mode
         // (keyboard events route via NSApp.mainMenu regardless of policy) — but
         // this is verified in Plan 02 Task 2 checkpoint.
-        if UserDefaults.standard.object(forKey: Defaults.showInDock) as? Bool ?? true {
+        // Headless (debug harness): no Dock icon, no activation, panel behind the desktop (see HeadlessMode).
+        if !HeadlessMode.isOn, UserDefaults.standard.object(forKey: Defaults.showInDock) as? Bool ?? true {
             NSApp.setActivationPolicy(.regular)
         }
+        HeadlessMode.hideIfOn(panel)
         panel.orderFrontRegardless()
-        panel.makeKey()
-        NSApp.activate(ignoringOtherApps: true)
+        if !HeadlessMode.isOn {
+            panel.makeKey()
+            NSApp.activate(ignoringOtherApps: true)
+        }
         DispatchQueue.main.async {
             Self.editor(in: panel.contentView)?.focusIfPanelOwnsFocus()
         }

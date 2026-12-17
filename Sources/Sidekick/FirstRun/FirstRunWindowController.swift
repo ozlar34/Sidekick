@@ -31,8 +31,9 @@ final class FirstRunWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     func show() {
+        HeadlessMode.hideIfOn(window)
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !HeadlessMode.isOn { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private func dismiss() { window?.close() }

@@ -30,6 +30,7 @@ final class EditorMountSeedsBodyTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = hosting
+        HeadlessMode.moveBehindDesktop(window)   // never seen on the person's screen
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
 

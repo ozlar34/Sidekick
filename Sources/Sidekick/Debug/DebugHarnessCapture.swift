@@ -15,7 +15,9 @@ extension DebugHarness {
     /// unpainted editor without image tooling: `inkFraction` is the share of
     /// pixels that differ from the region's dominant color.
     func screenshot(_ json: [String: Any]) throws -> [String: Any] {
-        guard let panel else { throw fail("no panel") }
+        // `window`: "panel" (default), "settings" or "welcome". Works headless too: the window server keeps the
+        // pixels of a window behind the desktop.
+        let panel = try window(named: json["window"] as? String ?? "panel")
         guard let path = json["path"] as? String else { throw fail("path required") }
         let region = json["region"] as? String ?? "panel"
 

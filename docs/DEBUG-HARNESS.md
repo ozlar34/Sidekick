@@ -16,6 +16,11 @@ curl -X POST localhost:4567/click -d '{"x":120,"y":10}'
 curl -X POST localhost:4567/screenshot -d '{"path":"/tmp/panel.png","region":"editor"}'
 ```
 
+Add `--debug-headless` and the app never activates and its windows sit behind the
+desktop: the harness drives it while you keep using the Mac (`open -g` the bundle
+so LaunchServices does not bring it forward either). `.claude/skills/verify-sidekick/sk-verify.sh launch`
+does this by default.
+
 `/state` reports the editor's `blocks` (block kinds), `markdown` and `lineCount`, and `/set` takes markdown.
 
 Endpoints are listed at the top of `Sources/Sidekick/Debug/DebugHarness.swift`.

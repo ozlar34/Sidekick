@@ -1,10 +1,12 @@
 #!/bin/zsh
 # Build a scratch .app bundle around the DEBUG build (.build/debug/Sidekick; the harness is not in release builds) and launch it via
-# LaunchServices with the debug harness flags. Usage: debug-launch.sh <notes-folder> [port]
+# LaunchServices with the debug harness flags. Usage: debug-launch.sh <notes-folder> [port] [headless]
+# "headless": the app opens in the background with --debug-headless (never activates; its windows sit behind the
+# desktop), so the person at the Mac keeps their keyboard and screen.
 set -e
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 S=${TMPDIR:-/tmp}/sidekick-debug; mkdir -p "$S"
-NOTES=$(cd "$1" && pwd); PORT=${2:-4567}
+NOTES=$(cd "$1" && pwd); PORT=${2:-4567}; MODE=${3:-}
 # A notes folder inside the repo (the tracked fixtures) is copied to a fresh scratch folder first: the app can rewrite the
 # folder it runs on (saves, and the one-time migration after a prefs reset renames every file), so it never runs on tracked files.
 case "$NOTES" in "$REPO"/*)
@@ -40,4 +42,8 @@ PLIST
 codesign --deep --force --sign - "$APP" 2>/dev/null || true
 # Stop only an earlier debug copy (matched by the scratch bundle's path), never the installed Sidekick.
 pkill -f "/sidekick-debug/SidekickDebug.app/Contents/MacOS/Sidekick" 2>/dev/null || true; sleep 1
-open -n "$APP" --args --debug-port "$PORT" --debug-notes-folder "$NOTES"
+if [[ "$MODE" == headless ]]; then
+  open -g -n "$APP" --args --debug-headless --debug-port "$PORT" --debug-notes-folder "$NOTES"   # -g: not brought forward; notes folder last (doctor reads it from the end)
+else
+  open -n "$APP" --args --debug-port "$PORT" --debug-notes-folder "$NOTES"
+fi
