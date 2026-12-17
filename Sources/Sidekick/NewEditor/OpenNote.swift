@@ -81,7 +81,7 @@ final class OpenNote: ObservableObject {
     private let save: Save
     private var inFlight: Task<Void, Never>?
 
-    init(id: UUID, title: String, fileURL: URL, scheduler: SaveScheduling? = nil, save: @escaping Save) {
+    init(id: UUID, title: String, fileURL: URL, scheduler: SaveScheduling? = nil, draft: Bool = false, save: @escaping Save) {
         self.id = id
         self.title = title
         self.baselineTitle = title
@@ -90,7 +90,7 @@ final class OpenNote: ObservableObject {
         self.save = save
         self.content = NoteContent()
         content.onEdit = { [weak self] _ in self?.contentDidChange() }
-        loadFromDisk()
+        if !draft { loadFromDisk() }
     }
 
     var markdown: String { content.markdown }

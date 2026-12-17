@@ -6,6 +6,14 @@ import NoteDocument
 /// touches `NSLayoutManager`; a second engine adapter would replace this file.
 @MainActor
 enum NoteTextEngine {
+    static func shadeMatch(_ range: NSRange, in view: NSTextView, enabled: Bool) {
+        if enabled {
+            view.layoutManager?.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), forCharacterRange: range)
+        } else {
+            view.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+        }
+    }
+
     struct Stack {
         let storage: NSTextStorage
         let layoutManager: NoteLayoutManager
@@ -183,7 +191,7 @@ enum NoteTextEngine {
     /// (`start == string length` for the empty last paragraph). `rect` is the marker's frame in view coordinates;
     /// for a checkbox it is also the click target.
     struct Marker: Equatable {
-        enum Shape: Equatable { case bullet, number(String), checkbox(checked: Bool), divider }
+        enum Shape: Equatable { case bullet, nestedBullet, number(String), checkbox(checked: Bool), divider }
         var start: Int
         var shape: Shape
         var rect: NSRect
@@ -191,9 +199,10 @@ enum NoteTextEngine {
 
     /// Kind of the empty last paragraph (it has no character to carry one) and the literal number of the
     /// document block at an index, with its delimiter (`7.`, `3)`), exactly as the file spells it.
-    static func configure(_ tv: NSTextView, tailKind: BlockKind, markerText: @escaping (Int) -> String?) {
+    static func configure(_ tv: NSTextView, tailKind: BlockKind, bulletOffset: @escaping (Int) -> CGFloat, markerText: @escaping (Int) -> String?) {
         guard let lm = tv.layoutManager as? NoteLayoutManager else { return }
         lm.markerText = markerText
+        lm.bulletOffset = bulletOffset
         setTailKind(tailKind, in: tv)
     }
 
@@ -224,7 +233,7 @@ enum NoteTextEngine {
     /// Start of the paragraph whose drawn checkbox contains `point` (view coordinates), if any.
     static func checkbox(in tv: NSTextView, at point: NSPoint) -> (start: Int, checked: Bool)? {
         for m in markers(in: tv) {
-            if case .checkbox(let checked) = m.shape, m.rect.insetBy(dx: -2, dy: -2).contains(point) { return (m.start, checked) }
+            if case .checkbox(let checked) = m.shape, m.rect.insetBy(dx: -4, dy: -5).offsetBy(dx: -1, dy: 0).contains(point) { return (m.start, checked) }
         }
         return nil
     }
@@ -236,9 +245,10 @@ enum NoteTextEngine {
 final class NoteLayoutManager: NSLayoutManager {
     var tailKind: BlockKind = .paragraph
     var markerText: (Int) -> String? = { _ in nil }
+    var bulletOffset: (Int) -> CGFloat = { _ in 0 }
 
     private static let markerFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        private static let squareSide: CGFloat = 11
+    private static let squareSide: CGFloat = 11
 
     /// Baseline of the first line of a paragraph with a 20 pt line box and 15 pt body font.
     private func baseline(ofLineAt frag: NSRect, glyph: Int?) -> CGFloat {
@@ -253,7 +263,8 @@ final class NoteLayoutManager: NSLayoutManager {
 
     /// Text indent of the empty last paragraph.
     func tailIndent(blockIndex: Int) -> CGFloat {
-        tailKind == .numbered ? NoteBuffer.numberIndent(for: markerText(blockIndex) ?? "1.") : NoteBuffer.indent(for: tailKind)
+        if tailKind == .bullet { return NoteBuffer.indent(for: .bullet) + bulletOffset(blockIndex) }
+        return tailKind == .numbered ? NoteBuffer.numberIndent(for: markerText(blockIndex) ?? "1.") : NoteBuffer.indent(for: tailKind)
     }
 
     func markers(in glyphRange: NSRange) -> [NoteTextEngine.Marker] {
@@ -266,8 +277,10 @@ final class NoteLayoutManager: NSLayoutManager {
             let base = baseline(ofLineAt: frag, glyph: glyph)
             switch kind {
             case .bullet:
-                let f = Self.markerFont
-                out.append(.init(start: start, shape: .bullet, rect: NSRect(x: x, y: base - f.ascender, width: 8, height: f.ascender - f.descender)))
+                let offset = bulletOffset(paragraphIndex())
+                let center = NSPoint(x: x + offset + 5.5, y: base - Self.markerFont.capHeight / 2)
+                out.append(.init(start: start, shape: offset > 0 ? .nestedBullet : .bullet,
+                                 rect: NSRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5)))
             case .numbered:
                 let f = NoteBuffer.numberFont
                 let text = markerText(paragraphIndex()) ?? "1."
@@ -325,8 +338,19 @@ final class NoteLayoutManager: NSLayoutManager {
     func draw(_ m: NoteTextEngine.Marker, at origin: NSPoint) {
         let rect = m.rect.offsetBy(dx: origin.x, dy: origin.y)
         switch m.shape {
-        case .bullet:
-            ("\u{2022}" as NSString).draw(at: rect.origin, withAttributes: [.font: Self.markerFont, .foregroundColor: NSColor.textColor])
+        case .bullet, .nestedBullet:
+            NSGraphicsContext.saveGraphicsState()
+            let ink = NSColor.labelColor.withAlphaComponent(0.73)
+            if m.shape == .bullet {
+                ink.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+            } else {
+                ink.setStroke()
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.6, dy: 0.6))
+                ring.lineWidth = 1.2
+                ring.stroke()
+            }
+            NSGraphicsContext.restoreGraphicsState()
         case .number(let text):
             (text as NSString).draw(at: rect.origin, withAttributes: [.font: NoteBuffer.numberFont, .foregroundColor: NSColor.secondaryLabelColor])
         case .divider:

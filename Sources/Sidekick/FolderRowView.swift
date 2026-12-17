@@ -14,6 +14,7 @@ struct FolderRowView: View {
     let endRename: (String) -> Void
     let delete: () -> Void
 
+    @State private var hovering = false
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
 
@@ -39,7 +40,12 @@ struct FolderRowView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
                 // A closed folder shows how many notes it holds; an open one shows them.
-                if !isOpen {
+                if hovering {
+                    Button(action: newNote) {
+                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                            .frame(width: 20, height: 18).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("New note in \(name)").accessibilityLabel("New note in \(name)")
+                } else if !isOpen {
                     Text("\(count)")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.tertiary)
@@ -58,7 +64,9 @@ struct FolderRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { if !isRenaming { toggle() } }
+        .onHover { hovering = $0 }
         .help(name)
+        .accessibilityAction(named: Text("New Note")) { newNote() }
         .accessibilityElement(children: isRenaming ? .contain : .ignore)
         .accessibilityLabel("\(name), folder, \(count) notes")
         .accessibilityValue(isOpen ? "open" : "closed")
@@ -89,8 +97,8 @@ struct SidebarSectionLabel: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 10, weight: .bold))
+            .font(.system(size: 11, weight: .bold))
             .tracking(0.6)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.primary.opacity(0.73))
     }
 }

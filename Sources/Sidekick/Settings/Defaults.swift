@@ -46,6 +46,9 @@ enum PanelSizes {
 }
 
 enum Defaults {
+    static let isPreview = Bundle.main.bundleIdentifier == "com.oguzoral.SidekickPreview"
+    static let isolated = isPreview || Bundle.main.bundleIdentifier == "com.oguzoral.SidekickDebug"
+
     static let panelWidth = "panelWidth"
     static let notesFolder = "notesFolder"
     /// The last selected note, by filename (a note's id only lives for one session).
@@ -66,6 +69,7 @@ enum Defaults {
     /// the SAME notes folder, closing the dual-folder data-loss hazard (RC2).
     /// NOTE: the suite name must NOT be the app bundle id, or init returns nil.
     static let store: UserDefaults = {
+        if isolated { return .standard }
         let suite = UserDefaults(suiteName: "com.oguzoral.Sidekick.shared") ?? .standard
         // One-time migration: if the shared suite has no notesFolder yet but a
         // legacy custom path was set under .standard, copy it across so a user

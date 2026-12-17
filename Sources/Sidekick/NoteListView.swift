@@ -10,6 +10,8 @@ struct NoteListView: View {
     /// The folder being renamed; Escape clears it (`PanelController`).
     @Binding var renamingFolder: String?
     let openResult: (UUID) -> Void
+    @ObservedObject var panelState: PanelState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(Defaults.collapsedFolders) private var collapsedFolders: String = ""
     @State private var dragged: SidebarItem?
@@ -32,6 +34,9 @@ struct NoteListView: View {
                     }
             } else {
                 searchResults
+                    .onChange(of: panelState.highlightedResult) { _, id in
+                        if let id { reader.scrollTo(id) }
+                    }
             }
         }
         .onChange(of: newFolderRequest) { _, _ in createFolder() }
@@ -59,6 +64,10 @@ struct NoteListView: View {
             ForEach(matches) { note in
                 row(note, compactTitle: labels[note.title], terms: terms,
                     showFolder: (grouped[note.title.lowercased()]?.count ?? 0) > 1)
+                    .id(note.id)
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.accentColor,
+                        lineWidth: panelState.searchFocused && (panelState.highlightedResult ?? matches.first?.id) == note.id ? 1.5 : 0)
+                        .allowsHitTesting(false))
             }
         }
         .listStyle(.sidebar)
@@ -131,13 +140,32 @@ struct NoteListView: View {
                      terms: [String] = [], showFolder: Bool = false) -> some View {
         // The row draws its own selection and hover highlight.
         NoteRowView(note: note, store: store, selectedID: $selectedID,
-                    snippet: terms.isEmpty ? nil : NoteSearch.snippet(for: note, query: query),
+                    snippet: terms.isEmpty ? nil : NoteSearch.rowSnippet(for: note, query: query),
                     compactTitle: compactTitle, searchTerms: terms, showFolder: showFolder, report: { problem = $0 })
             .contentShape(Rectangle())
-            .onTapGesture {
-                if terms.isEmpty { selectedID = note.id }
-                else { openResult(note.id) }
-            }
+            .onTapGesture { activate(note, searching: !terms.isEmpty) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selectedID == note.id ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { activate(note, searching: !terms.isEmpty) }
+            .accessibilityAction(named: Text("Move Up")) { move(note, down: false) }
+            .accessibilityAction(named: Text("Move Down")) { move(note, down: true) }
+    }
+
+    private func move(_ note: Note, down: Bool) {
+        let group = note.pinned ? pinnedNotes : notes(in: note.folder)
+        guard let i = group.firstIndex(where: { $0.id == note.id }),
+              group.indices.contains(i + (down ? 1 : -1)) else { return }
+        let target = i + (down ? 2 : -1)
+        let before = group.indices.contains(target) ? group[target].id : nil
+        run { try await store.place(note.id, in: note.folder, pinned: note.pinned, before: before) }
+    }
+
+    private func activate(_ note: Note, searching: Bool) {
+        let controller = (NSApp.delegate as? AppDelegate)?.panelController
+        controller?.focusEditor()  // finish editing the old filename before switching bindings
+        panelState.showingLibrary = false
+        if searching { openResult(note.id) }
+        else { selectedID = note.id }
     }
 
     private func rows(_ notes: [Note]) -> some View {
@@ -162,7 +190,7 @@ struct NoteListView: View {
     private func folderRow(_ name: String) -> some View {
         let folder = FolderRowView(
             name: name, count: notes(in: name).count, isOpen: isOpen(name), isRenaming: renamingFolder == name,
-            toggle: { withAnimation(.easeInOut(duration: 0.15)) { setOpen(name, !isOpen(name)) } },
+            toggle: { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { setOpen(name, !isOpen(name)) } },
             newNote: { createNote(in: name) },
             startRename: { renamingFolder = name },
             endRename: { endRename(name, $0) },
@@ -202,7 +230,7 @@ struct NoteListView: View {
     // MARK: - Folders
 
     private func createNote(in name: String) {
-        run { selectedID = try await store.create(in: name).id }
+        run { panelState.selectNew(try await store.create(in: name).id) }
     }
 
     private func isOpen(_ name: String) -> Bool { !collapsedFolders.split(separator: "/").contains { $0 == name } }

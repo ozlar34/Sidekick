@@ -21,7 +21,7 @@ struct EmptyStateView: View {
                 .foregroundStyle(.secondary)
             Text(message)
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if let action {
                 Button(action.label, action: action.perform)

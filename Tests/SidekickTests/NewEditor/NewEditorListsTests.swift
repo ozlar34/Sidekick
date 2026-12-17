@@ -50,7 +50,7 @@ final class NewEditorListsTests: XCTestCase {
         XCTAssertNil(attrs("open")[.strikethroughStyle])
         XCTAssertEqual(attrs("open")[.foregroundColor] as? NSColor, .textColor)
         XCTAssertEqual(attrs("done")[.strikethroughStyle] as? Int, NSUnderlineStyle.single.rawValue)
-        XCTAssertEqual(attrs("done")[.foregroundColor] as? NSColor, .tertiaryLabelColor)
+        XCTAssertEqual(attrs("done")[.foregroundColor] as? NSColor, .secondaryLabelColor)
         XCTAssertEqual(attrs("quoted")[.foregroundColor] as? NSColor, .secondaryLabelColor)
         let quoteFont = attrs("quoted")[.font] as! NSFont
         XCTAssertTrue(NSFontManager.shared.traits(of: quoteFont).contains(.italicFontMask))
@@ -65,11 +65,27 @@ final class NewEditorListsTests: XCTestCase {
         let plainX = NoteTextEngine.caretRect(in: h.textView, at: range(of: "plain", in: h).location).minX
         XCTAssertEqual(quoteX - plainX, 18, accuracy: 0.5)
         let itemX = NoteTextEngine.caretRect(in: h.textView, at: range(of: "item", in: h).location).minX
-        XCTAssertEqual(itemX - plainX, 11, accuracy: 0.5)
+        XCTAssertEqual(itemX - plainX, 18, accuracy: 0.5)
         for p in h.textView.textStorage!.string.components(separatedBy: "\n") where p == "open" {
             let style = st.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as! NSParagraphStyle
             XCTAssertEqual(style.headIndent, style.firstLineHeadIndent, "wrapped lines hang under the text")
         }
+    }
+
+    func testIndentedBulletsHaveHangingTextAndKeepTheirMarkdown() throws {
+        let source = "- Parent\n  * Child with a longer line\n- Sibling\n"
+        let h = NewEditorHost(markdown: source)
+        let markers = NoteTextEngine.markers(in: h.textView)
+        XCTAssertEqual(markers.map(\.shape), [.bullet, .nestedBullet, .bullet])
+        let first = try XCTUnwrap(markers.first)
+        for marker in markers {
+            let style = try XCTUnwrap(h.textView.textStorage?.attribute(.paragraphStyle, at: marker.start, effectiveRange: nil) as? NSParagraphStyle)
+            XCTAssertEqual(style.headIndent, style.firstLineHeadIndent)
+            let x = NoteTextEngine.caretRect(in: h.textView, at: marker.start).minX
+            XCTAssertEqual(x - marker.rect.maxX, 10, accuracy: 0.5)
+            XCTAssertEqual(marker.rect.midX - first.rect.midX, marker.shape == .nestedBullet ? 18 : 0)
+        }
+        XCTAssertEqual(h.markdown, source)
     }
 
     private func numbers(_ h: NewEditorHost) -> [String] {

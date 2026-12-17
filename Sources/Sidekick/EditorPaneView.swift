@@ -6,6 +6,8 @@ struct EditorPaneView: View {
     @ObservedObject var panelState: PanelState
     let note: Note
     @Binding var selectedID: UUID?
+    var layout: PanelState.Layout = .split
+    var toggleSidebar: () -> Void = {}
 
     @State private var localTitle: String = ""
     @Environment(\.setDocumentEdited) private var setDocumentEdited
@@ -27,10 +29,6 @@ struct EditorPaneView: View {
     // would discard edits.
     @State private var hasPendingEdits: Bool = false
 
-    /// The title's size. It names the note in the header zone; it does not compete with the note's own text (a
-    /// body H1 is 28), and at 22 a longer title fits the narrow editor before it ends in "…".
-    private static let titleSize: CGFloat = 22
-
     /// The open note owns the text: nothing about it passes through view state.
     @ViewBuilder private var editorBody: some View {
         if let open = store.openNote(note.id) {
@@ -45,55 +43,53 @@ struct EditorPaneView: View {
             // note has unsaved edits (reloading would discard them). The safe case reloads silently via
             // autoReloadIfSafe(). A closing Divider separates the strip from the title zone.
             if let open = store.openNote(note.id) {
-                ConflictBannerView(openNote: open)
-            }
-
-            // Header: the title and the "Edited" line, on the same white as the text. The formatting toolbar is
-            // a bar at the bottom of the editor.
-            VStack(spacing: 0) {
-                // Title field — discrete, replaces the v1.2 first-line auto-H1.
-                // Padding aligns horizontally with the editor's text inset so the title and body text
-                // share a left edge.
-                TitleField(
-                    text: $localTitle,
-                    placeholder: "Untitled",
-                    font: NSFont.systemFont(ofSize: Self.titleSize, weight: .bold),
-                    controller: titleController,
-                    onTab: focusBody,
-                    onSubmit: focusBody,
-                    onCommit: commitTitle
-                )
-                    .frame(height: Self.titleSize + 10)
-                    // A title cut with "…" can still be read in full.
-                    .help(localTitle)
-                    .onChange(of: localTitle) { _, newValue in
-                        // Skip the onAppear / note-switch reseed — it would
-                        // re-write the same body to disk and bump mtime.
-                        guard newValue != note.title else { return }
-                        // The title is the filename: typing renames nothing. The rename happens in `commitTitle`.
-                        store.openNote(note.id)?.setTitle(newValue)
+                ConflictBannerView(openNote: open) {
+                    Task {
+                        do {
+                            if let copy = try await store.saveConflictCopy(open), selectedID == open.id { selectedID = copy }
+                        } catch { panelState.problem = error.localizedDescription }
                     }
-                    // The real name after a commit (a taken name gets a number suffix) or an outside rename.
-                    .onChange(of: note.title) { _, newTitle in
-                        if localTitle != newTitle { localTitle = newTitle }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 14)
-                    .padding(.bottom, 0)
-
-                // When the note was last saved and which folder it is in.
-                if let meta = Self.meta(for: note) {
-                    Text(meta)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 2)
                 }
             }
-            .padding(.bottom, 6)
-            // The same white as the text below: title and text read as one page.
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
+                    if layout == .compact {
+                        Button(action: toggleSidebar) {
+                            Label("Notes", systemImage: "sidebar.left")
+                                .font(.system(size: 12, weight: .medium))
+                        }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                        .fixedSize().help("Show notes")
+                    }
+                    TitleField(
+                        text: $localTitle,
+                        placeholder: "Untitled",
+                        font: NSFont.systemFont(ofSize: 20, weight: .bold),
+                        controller: titleController, onTab: focusBody, onSubmit: focusBody, onCommit: commitTitle
+                    )
+                    .frame(height: 29)
+                    .help("Rename “" + localTitle + ".md”")
+                    .onChange(of: localTitle) { _, value in
+                        guard value != note.title, boundOpenNote?.id == note.id else { return }
+                        boundOpenNote?.setTitle(value)
+                    }
+                    .onChange(of: note.title) { _, name in
+                        if localTitle != name { localTitle = name }
+                    }
+                }
+                if let meta = Self.meta(for: note) {
+                    Text(meta).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                } else if note.id == store.draft.id {
+                    Text("Start typing to save your first note.").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.bottom, 10)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 13)
             .background(Color(.textBackgroundColor))
 
             if let open = store.openNote(note.id) {
@@ -109,7 +105,12 @@ struct EditorPaneView: View {
                 perform: perform,
                 activeHeadingLevel: editorController.activeHeadingLevel,
                 activeLinePrefix: editorController.activeLinePrefix,
-                activeInlineKinds: editorController.activeInlineKinds
+                activeInlineKinds: editorController.activeInlineKinds,
+                link: { editorController.textView?.beginLinkEdit() },
+                canLink: editorController.canLink,
+                layout: layout,
+                toggleSidebar: toggleSidebar,
+                addNote: layout != .split ? { (NSApp.delegate as? AppDelegate)?.newNote(nil) } : nil
             )
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -128,7 +129,8 @@ struct EditorPaneView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.orange)
-                        Text("Could not save — check disk permissions.").font(.system(size: 13))
+                        Text("Couldn’t save " + (store.notes.first { store.failedSaveIDs.contains($0.id) }?.title ?? "Untitled"))
+                            .font(.system(size: 13)).lineLimit(2)
                         Spacer()
                         Button("Retry") { Task { await store.retryFailedSaves() } }
                     }
@@ -146,6 +148,9 @@ struct EditorPaneView: View {
             // Shift-Tab at the start of the body returns focus to the title (Tab in the title does the reverse).
             editorController.onShiftTabAtBodyStart = { titleController.focus() }
             autoReloadIfSafe()
+        }
+        .onChange(of: panelState.searchQuery) { _, query in
+            if query.isEmpty { editorController.textView?.clearSearchHighlight() }
         }
         .onChange(of: note.id) { _, _ in
             // The open notes keep their own text and undo history; switching writes pending saves now.
@@ -173,8 +178,7 @@ struct EditorPaneView: View {
     /// The title field was committed (Return, Tab or focus left it): the file is renamed now, once. A
     /// name that is taken gets a number suffix and `note.title` then carries the real name.
     private func commitTitle() {
-        guard localTitle != note.title else { return }
-        guard let open = store.openNote(note.id) else { return }
+        guard localTitle != note.title, let open = boundOpenNote, open.id == note.id else { return }
         open.setTitle(localTitle)
         Task { await open.commitTitle() }
     }
@@ -183,12 +187,16 @@ struct EditorPaneView: View {
 
     /// The initial selection may arrive after the panel becomes key.
     private func seedFocusForCurrentNote() {
+        let startNaming = panelState.namingNewNote == note.id
         DispatchQueue.main.async {
-            guard panelState.selectedNoteID == note.id else { return }
-            if TitleRules.isPlaceholder(note.title) && note.body.isEmpty {
+            guard panelState.selectedNoteID == note.id || (store.notes.isEmpty && store.draft.id == note.id) else { return }
+            if startNaming || panelState.namingNewNote == note.id {
+                panelState.namingNewNote = nil
                 titleController.focus()
             } else {
-                editorController.textView?.focusIfPanelOwnsFocus()
+                if !panelState.searchFocused && panelState.renamingFolder == nil && !panelState.showingLibrary {
+                    focusBody()
+                }
             }
         }
     }
@@ -249,6 +257,7 @@ struct EditorPaneView: View {
 private struct ExternalChangeBannerContent: View {
     let reload: () -> Void
     let keepMine: () -> Void
+    let saveCopy: () -> Void
 
     @ViewBuilder private var actions: some View {
         Button("Keep My Edits", action: keepMine).fixedSize()
@@ -265,6 +274,8 @@ private struct ExternalChangeBannerContent: View {
             Text("Keeping your edits replaces the disk version. Reloading discards your unsaved edits.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
+            Button("Save My Edits as a Copy", action: saveCopy)
+                .help("Keep both versions and open a new copy of your edits")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { actions }.fixedSize()
                 VStack(alignment: .leading, spacing: 6) { actions }
@@ -279,13 +290,14 @@ private struct ExternalChangeBannerContent: View {
 /// The banner follows the open note's conflict state (changed on disk, unsaved edits).
 private struct ConflictBannerView: View {
     @ObservedObject var openNote: OpenNote
+    let saveCopy: () -> Void
 
     var body: some View {
         if openNote.hasConflict {
             VStack(spacing: 0) {
                 ExternalChangeBannerContent(
                     reload: { openNote.reload() },
-                    keepMine: { Task { await openNote.keepMine() } })
+                    keepMine: { Task { await openNote.keepMine() } }, saveCopy: saveCopy)
                 Divider()
             }
         }

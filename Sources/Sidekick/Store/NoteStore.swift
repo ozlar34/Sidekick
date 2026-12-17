@@ -110,17 +110,39 @@ final class NoteStore: ObservableObject {
         changesContinuation?.finish()
     }
 
+    // A blank library can accept typing immediately. The first conditional save
+    // claims a unique file, keeping this buffer, its selection and its undo stack.
+    private(set) var draft = Note(id: UUID(), filename: "Untitled.md", title: "Untitled", body: "", pinned: false, order: 0)
+
+    private func materializeDraft(_ id: UUID, title: String, body: String) async throws -> String {
+        try await serialized {
+            guard self.draft.id == id else { throw NoteStoreError.unknownNote }
+            let name = try await self.io.createNote(base: title)
+            self.idsByName[name] = id
+            self.openNotes[id]?.fileURL = self.folder.appendingPathComponent(name)
+            self.draft = Note(id: UUID(), filename: "Untitled.md", title: "Untitled", body: "", pinned: false, order: 0)
+            self.notes.append(Note(id: id, filename: name, title: Self.title(of: name), body: "", pinned: false,
+                                   order: self.notes.count, modified: Date()))
+            return try await self.updateImpl(id, title: nil, body: body, baseline: Data())
+        }
+    }
+
     // MARK: - Open notes (new editor)
 
     /// The open note for `id`, created on first use from the file on disk. Saves go through `update`.
     func openNote(_ id: UUID, scheduler: SaveScheduling? = nil) -> OpenNote? {
         if let existing = openNotes[id] { return existing }
-        guard let note = notes.first(where: { $0.id == id }) else { return nil }
+        guard let note = notes.first(where: { $0.id == id }) ?? (draft.id == id ? draft : nil) else { return nil }
         let open = OpenNote(id: id, title: note.title, fileURL: folder.appendingPathComponent(note.filename),
-                            scheduler: scheduler) { [weak self] title, body, baseline in
+                            scheduler: scheduler, draft: id == draft.id) { [weak self] title, body, baseline in
             guard let self else { throw NoteStoreError.unknownNote }
             do {
-                let resolved = try await self.save(id, title: title, body: body, baseline: baseline)
+                let resolved: String
+                if id == self.draft.id {
+                    resolved = try await self.materializeDraft(id, title: title, body: body)
+                } else {
+                    resolved = try await self.save(id, title: title, body: body, baseline: baseline)
+                }
                 self.failedSaveIDs.remove(id)
                 return resolved
             } catch NoteStoreError.conflict {
@@ -163,6 +185,22 @@ final class NoteStore: ObservableObject {
         }
         queueTail = Task { _ = await run.value }
         return try await run.value.get()
+    }
+
+    /// Keep a separate copy of the exact local draft. Leave the conflicting
+    /// disk version alone. If typing continues during the save, keep the banner.
+    func saveConflictCopy(_ open: OpenNote) async throws -> UUID? {
+        try await serialized {
+            guard self.openNotes[open.id] === open, open.hasConflict,
+                  let original = self.notes.first(where: { $0.id == open.id }) else { return nil }
+            let text = open.markdown, title = open.title
+            let name = try await self.io.createNote(base: title + " copy", in: original.folder)
+            _ = try await self.io.save(Data(text.utf8), filename: name, wantedBase: nil, baseline: Data())
+            await self.applyDisk()
+            guard open.hasConflict, open.markdown == text, open.title == title else { return nil }
+            open.reload()
+            return self.notes.first(where: { $0.filename == name })?.id
+        }
     }
 
     /// Makes an empty note, last in `subfolder` (nil: last at the top level).
@@ -271,8 +309,8 @@ final class NoteStore: ObservableObject {
 
     private func undoDeleteImpl() async throws -> UUID? {
         guard let deleted = lastDeleted else { return nil }
-        lastDeleted = nil
         let name = try await io.restoreNote(from: deleted.trashedURL, filename: deleted.filename)
+        lastDeleted = nil
         idsByName[name] = deleted.id
         if var arranged = await arrangement() {
             arranged.removeAll { $0.filename == name }
@@ -512,7 +550,13 @@ final class NoteStore: ObservableObject {
     }
 
     private func rebindImpl(to newFolder: URL) async throws {
+        guard !openNotes.values.contains(where: { $0.isDirty || $0.hasConflict }) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Resolve unsaved changes before switching folders."])
+        }
+        try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
+        _ = try FileManager.default.contentsOfDirectory(atPath: newFolder.path)
         openNotes.removeAll()
+        draft = Note(id: UUID(), filename: "Untitled.md", title: "Untitled", body: "", pinned: false, order: 0)
         idsByName = [:]
         failedSaveIDs = []
         externallyChangedIDs = []
@@ -522,13 +566,6 @@ final class NoteStore: ObservableObject {
         watcherTask?.cancel()
         watcherTask = nil
         watcher.stop()
-
-        // 2. Ensure the target directory exists on disk.
-        try FileManager.default.createDirectory(
-            at: newFolder,
-            withIntermediateDirectories: true,
-            attributes: nil
-        )
 
         // 3. Rebuild the downstream collaborators pointing at newFolder.
         //    IOActor.folder is `let`, so we reconstruct rather than mutate.

@@ -54,12 +54,12 @@ struct TitleField: NSViewRepresentable {
         tf.delegate = context.coordinator
         tf.target = context.coordinator
         tf.action = #selector(Coordinator.submit(_:))
-        // Single line: a title too long for the field ends in "…" (a scrollable cell cut it mid-letter instead).
+        // Keep both ends of a long filename visible so notes with a shared prefix remain distinct.
         // While editing, the field editor still scrolls to the caret.
         tf.cell?.wraps = false
         tf.cell?.usesSingleLineMode = true
         tf.cell?.isScrollable = false
-        tf.cell?.lineBreakMode = .byTruncatingTail
+        tf.cell?.lineBreakMode = .byTruncatingMiddle
         tf.cell?.truncatesLastVisibleLine = true
         tf.stringValue = text
         controller.textField = tf

@@ -37,6 +37,7 @@ struct SettingsView: View {
     @AppStorage(Defaults.panelWidth) private var panelWidth: Double = Double(PanelSizes.defaultPanelWidth)
     @AppStorage(Defaults.showInDock) private var showInDock: Bool = true
     @AppStorage(Defaults.showSiteIcons) private var showSiteIcons: Bool = false
+    @State private var folderError: String?
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
     // Conflict detection state.
@@ -60,14 +61,31 @@ struct SettingsView: View {
                     }
                 }
             }
-            LabeledContent("Notes Folder") {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Notes Folder").font(.headline)
+                Text((displayPath as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack {
-                    Text(displayPath).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                    Button("Browse...") { browseFolder() }.buttonStyle(.bordered)
+                    Button("Reveal in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: displayPath)) }
+                    Button("Switch Folder…") { browseFolder() }
                 }
+                Text("Existing notes stay in their current folder.").font(.callout).foregroundStyle(.secondary)
             }
+            .alert("Couldn’t switch folders", isPresented: Binding(get: { folderError != nil },
+                    set: { if !$0 { folderError = nil } })) { Button("OK") {} }
+                message: { Text(folderError ?? "") }
             LabeledContent("Panel Width") {
-                PanelWidthSlider(width: $panelWidth)
+                HStack {
+                    PanelWidthSlider(width: $panelWidth)
+                    Text("\(Int(panelWidth)) pt").monospacedDigit().fixedSize()
+                    Button("Reset") {
+                        panelWidth = PanelSizes.defaultPanelWidth
+                        if let ctrl = (NSApp.delegate as? AppDelegate)?.panelController {
+                            ctrl.panelWidth = panelWidth
+                            if ctrl.panel?.isVisible == true { ctrl.resizePanel(to: panelWidth) }
+                        }
+                    }.disabled(panelWidth == PanelSizes.defaultPanelWidth)
+                }
             }
             Toggle("Show in Dock", isOn: $showInDock)
                 .onChange(of: showInDock) { _, newValue in
@@ -86,9 +104,9 @@ struct SettingsView: View {
                 }
         }
         .formStyle(.grouped)
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 12)
         .padding(.vertical, 16)
-        .frame(width: 400)
+        .frame(width: 460)
         .onChange(of: conflictAppName) { _, _ in onHeightChange() }
         .onAppear {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
@@ -134,12 +152,11 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
         if panel.runModal() == .OK, let url = panel.url {
-            notesFolder = url.path
             // Take effect now: the running store moves to the new folder (pending saves go to the old one first).
             if let store = (NSApp.delegate as? AppDelegate)?.store {
                 Task {
                     do { try await store.applyNotesFolderSetting(url.path) }
-                    catch { NSLog("[Sidekick] settings folder rebind failed: \(error.localizedDescription)") }
+                    catch { folderError = error.localizedDescription }
                 }
             }
         }

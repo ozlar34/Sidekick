@@ -93,13 +93,17 @@ final class MenuStructureTests: XCTestCase {
         _ = install()
         let formatSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Format" })?.submenu
         XCTAssertNotNil(formatSubmenu, "Format submenu must exist (MENU-02)")
-        XCTAssertEqual(formatSubmenu?.items.count, 15,
-                       "Format has 15 items: Bold, Italic, Underline, Strikethrough, Inline Code, Link, Bulleted List, Numbered List, Block Quote, Checklist, separator, Heading 1, Heading 2, Heading 3, Body")
+        XCTAssertEqual(formatSubmenu?.items.count, 16,
+                       "Format has 16 items: Bold, Italic, Underline, Strikethrough, Inline Code, Link, Bulleted List, Numbered List, Block Quote, Checklist, Toggle Completed, separator, Heading 1, Heading 2, Heading 3, Body")
 
         let byTitle: (String) -> NSMenuItem? = { title in
             formatSubmenu?.items.first { $0.title == title }
         }
 
+        let toggle = byTitle("Toggle Completed")
+        XCTAssertEqual(toggle?.keyEquivalent, "\r")
+        XCTAssertEqual(toggle?.keyEquivalentModifierMask, .command)
+        XCTAssertEqual(toggle?.action, #selector(NoteTextView.toggleCurrentTask(_:)))
         let bold = byTitle("Bold")
         XCTAssertEqual(bold?.keyEquivalent, "b", "⌘B")
         XCTAssertEqual(bold?.keyEquivalentModifierMask, .command)

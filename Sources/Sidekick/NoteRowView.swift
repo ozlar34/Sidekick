@@ -51,6 +51,31 @@ enum NoteRowFormatting {
         return nil
     }
 
+    static func preview(for note: Note) -> String? {
+        let blocks = NoteDocument(markdown: note.body).blocks
+        let pending = blocks.filter { $0.kind == .checklist(checked: false) }
+        if let first = blocks.first(where: { !$0.text.isEmpty && $0.kind != .divider && !$0.prefix.hasPrefix("#") }),
+           case .checklist = first.kind {
+            if let next = pending.first { return "\(pending.count) left · " + next.text }
+            return "All tasks done"
+        }
+        for block in blocks where !block.text.isEmpty {
+            switch block.kind {
+            case .heading, .divider, .table, .fence: continue
+            default: return block.text
+            }
+        }
+        for block in blocks where !block.text.isEmpty {
+            switch block.kind {
+            case .heading where block.text != note.title: return block.text
+            case .fence: return block.text.split(whereSeparator: \.isNewline).first.map(String.init)
+            case .table: return block.text.components(separatedBy: "\u{2028}")[0].replacingOccurrences(of: "\t", with: " · ")
+            default: break
+            }
+        }
+        return blocks.first(where: { !$0.text.isEmpty })?.text
+    }
+
     private static let timeOfDayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale.current
@@ -140,7 +165,7 @@ struct NoteRowView: View {
 
     /// The line under the title: the search snippet while searching, else the note's first line of text.
     private var detail: String? {
-        snippet ?? NoteRowFormatting.firstMeaningfulLine(for: note.body)
+        snippet ?? NoteRowFormatting.preview(for: note)
     }
 
     private var time: String? {
@@ -149,17 +174,17 @@ struct NoteRowView: View {
 
     private var title: String { note.title.isEmpty ? "Untitled" : note.title }
     private var folder: String { note.folder ?? "Notes" }
-    private var fullLabel: String { searchTerms.isEmpty ? title : "\(title) · \(folder)" }
+    private var fullLabel: String { "\(title) · \(folder)" }
 
     private var preview: Text {
-        let text = detail ?? "No additional text"
+        let text = detail ?? "Empty note"
         var styled = AttributedString(text)
         for term in searchTerms {
             if let range = styled.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
                 styled[range].inlinePresentationIntent = .stronglyEmphasized
             }
         }
-        let prefix = showFolder ? folder : time
+        let prefix: String? = showFolder ? folder : nil
         let color = isSelected ? Color(nsColor: .textColor).opacity(0.96) : Color.primary.opacity(0.76)
         return Text(prefix.map { $0 + "  " } ?? "").foregroundColor(.secondary)
             + Text(styled).foregroundColor(color)
@@ -187,6 +212,13 @@ struct NoteRowView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .accessibilityLabel(fullLabel)
+                if searchTerms.isEmpty, let time, !note.pinned {
+                    Spacer(minLength: 0)
+                    ViewThatFits(in: .horizontal) {
+                        Text(time).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize()
+                        Color.clear.frame(width: 0, height: 1)
+                    }.layoutPriority(-1)
+                }
                 if note.pinned {
                     Spacer(minLength: 0)
                     Image(systemName: "pin.fill")
@@ -196,9 +228,9 @@ struct NoteRowView: View {
                 }
             }
 
-            // Two lines: the time, then the preview (or the search snippet), cut with "…".
+            // Give the full row width to the preview.
             preview
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -219,11 +251,11 @@ struct NoteRowView: View {
         .contextMenu {
             if note.pinned {
                 Button("Unpin") {
-                    Task { try? await store.setPinned(note.id, false) }
+                    Task { do { try await store.setPinned(note.id, false) } catch { report(error.localizedDescription) } }
                 }
             } else {
                 Button("Pin") {
-                    Task { try? await store.setPinned(note.id, true) }
+                    Task { do { try await store.setPinned(note.id, true) } catch { report(error.localizedDescription) } }
                 }
             }
             if !store.folders.isEmpty {
@@ -243,8 +275,10 @@ struct NoteRowView: View {
                 // thread before the async delete mutates it.
                 let successor = NoteRowFormatting.successorID(afterDeleting: note.id, in: store.notes)
                 Task {
-                    try? await store.delete(note.id)
-                    await MainActor.run { selectedID = successor }
+                    do {
+                        try await store.delete(note.id)
+                        if selectedID == note.id { selectedID = successor }
+                    } catch { report(error.localizedDescription) }
                 }
             }
         }

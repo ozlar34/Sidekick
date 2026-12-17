@@ -10,7 +10,7 @@ struct SidebarView: View {
     @State private var createError: Bool = false
     /// The delete whose undo bar has had its time; the delete itself can still be undone with ⌘Z.
     @State private var undoBarTimedOut: UUID?
-    @FocusState private var searchFocused: Bool
+    @State private var undoHovered = false
 
     private var panelController: PanelController? {
         (NSApp.delegate as? AppDelegate)?.panelController
@@ -24,52 +24,14 @@ struct SidebarView: View {
     private func sidebarDividerHandle(panelWidth: CGFloat) -> some View {
         let handle = ResizeHandleView(
             onDrag: { (newWidth: CGFloat) in
-                sidebarWidth = Double(PanelSizes.sidebarWidth(wanted: newWidth, panelWidth: panelWidth))
+                sidebarWidth = min(panelWidth - 300, PanelSizes.sidebarWidth(wanted: newWidth, panelWidth: panelWidth))
             },
             onDragEnd: {},
             // The drag starts from the width that is shown, which a narrow panel can make smaller than the saved one.
-            startWidthProvider: { PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth) },
+            startWidthProvider: { min(panelWidth - 300, PanelSizes.sidebarWidth(wanted: sidebarWidth, panelWidth: panelWidth)) },
             growsRight: true
         )
         return handle.frame(width: 6)
-    }
-
-    /// Filters the sidebar to the notes that match (see NoteSearch). Return opens the first match.
-    private func searchField(compact: Bool) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            TextField(compact ? "Search" : "Search Notes", text: $panelState.searchQuery)
-                .accessibilityLabel("Search Notes")
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .focused($searchFocused)
-                .onSubmit(openFirstMatch)
-            if !panelState.searchQuery.isEmpty {
-                Button {
-                    panelState.searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help("Clear Search")
-                .accessibilityLabel("Clear Search")
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        // The grey box shows only while the field is in use; idle, only the magnifier and "Search" show.
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(Color.primary.opacity(searchFocused || !panelState.searchQuery.isEmpty ? 0.06 : 0)))
-        .onChange(of: panelState.searchFocusRequest) { _, _ in searchFocused = true }
-    }
-
-    private func openFirstMatch() {
-        guard let first = NoteSearch.results(store.notes, query: panelState.searchQuery).first else { return }
-        panelController?.openSearchResult(first.id)
     }
 
     var body: some View {
@@ -80,20 +42,31 @@ struct SidebarView: View {
     }
 
     // The three buttons are grey, so the "Notes" label is the one thing that stands out here.
-    private func header(compact: Bool) -> some View {
-        HStack(spacing: compact ? 0 : 12) {
+    private func header(compact: Bool, overlay: Bool) -> some View {
+        HStack(spacing: 0) {
+            if overlay {
+                Button { panelState.showingLibrary = false; panelController?.focusEditor() } label: {
+                    Image(systemName: "chevron.left").frame(width: 26, height: 26)
+                }.buttonStyle(.plain).help("Back to note").accessibilityLabel("Back to note")
+            }
             if !compact {
                 Text("Notes")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
             }
             Spacer(minLength: 0)
+            if overlay && !panelState.searchVisible {
+                Button { panelController?.beginSearch() } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 26, height: 26)
+                }.buttonStyle(.borderless).help("Find (⌘F)").accessibilityLabel("Find")
+            }
             SettingsButton()
                 .foregroundStyle(.secondary)
             if compact { Spacer(minLength: 0) }
             Button { panelState.newFolderRequest += 1 } label: {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
@@ -102,72 +75,90 @@ struct SidebarView: View {
             if compact { Spacer(minLength: 0) }
             Button(action: createNote) {
                 Image(systemName: "plus")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.accentColor)
             .help("New Note (⌘N)")
             .accessibilityLabel("New Note")
             if compact { Spacer(minLength: 0) }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 5)
     }
 
     private func content(panelWidth: CGFloat) -> some View {
-        let width = PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth)
+        let layout = panelState.layout(at: panelWidth)
+        let split = layout == .split
+        let overlay = !split && panelState.showingLibrary
+        let width = split ? min(panelWidth - 300, PanelSizes.sidebarWidth(wanted: sidebarWidth, panelWidth: panelWidth)) : panelWidth
         let compact = width < 150
-        return HStack(spacing: 0) {
-            // ResizeHandleView is attached as .overlay(alignment: .leading) below
-            ZStack {
-                SidebarSurface()
-                VStack(spacing: 0) {
-                    header(compact: compact)
-
-                    searchField(compact: compact)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
-
-                    NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: $panelState.searchQuery,
-                                 newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder,
-                                 openResult: { panelController?.openSearchResult($0) })
-                }
+        return VStack(spacing: 0) {
+            if panelState.searchVisible {
+                NoteSearchBar(state: panelState, store: store)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 1)
+                    }
             }
-            // No line at the edge: the grey sidebar against the white editor marks it.
-            .frame(width: width)
-            .overlay(alignment: .trailing) {
-                sidebarDividerHandle(panelWidth: panelWidth)
-            }
-
-            // Editor — plain opaque background, with the undo bar of a delete under it
-            VStack(spacing: 0) {
+            ZStack(alignment: .leading) {
                 Group {
-                    if store.notes.isEmpty {
-                        // True empty-state — no notes exist.
-                        EmptyStateView(symbol: "note.text", title: "No Notes Yet",
-                                       message: "Your notes are plain Markdown files in one folder.",
-                                       action: (label: "New Note (⌘N)", perform: createNote))
-                            .background(Color(.textBackgroundColor))
-                    } else if let note = selectedNote {
-                        EditorPaneView(store: store, panelState: panelState, note: note, selectedID: $panelState.selectedNoteID)
+                    if let note = selectedNote ?? (store.notes.isEmpty ? store.draft : nil) {
+                        EditorPaneView(store: store, panelState: panelState, note: note, selectedID: $panelState.selectedNoteID,
+                                       layout: layout, toggleSidebar: { toggleSidebar(in: layout) })
                     } else {
-                        // Notes exist but none selected (stale UUID mid-reassignment, or
-                        // transient between delete → onChange reassign).
                         EmptyStateView(symbol: "sidebar.left", title: "No Note Selected",
-                                       message: "Pick a note from the sidebar.",
-                                       action: (label: "New Note (⌘N)", perform: createNote))
-                            .background(Color(.textBackgroundColor))
+                                       message: "Choose an existing note or start a new one.",
+                                       action: (label: split ? "New Note (⌘N)" : "Show Notes", perform: {
+                                           if split { createNote() } else { panelState.showingLibrary = true }
+                                       }))
                     }
                 }
-                if let deleted = store.lastDeleted, deleted.id != undoBarTimedOut {
-                    UndoDeleteBar(deleted: deleted) { undoLastDelete(store: store, panelState: panelState) }
-                        .task(id: deleted.id) {
-                            try? await Task.sleep(for: UndoDeleteBar.shownFor)
-                            if !Task.isCancelled { undoBarTimedOut = deleted.id }
-                        }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.textBackgroundColor))
+                .opacity(overlay ? 0 : 1)
+                .allowsHitTesting(!overlay)
+                .accessibilityHidden(overlay)
+                .padding(.leading, split ? width : 0)
+
+                ZStack {
+                    SidebarSurface()
+                    VStack(spacing: 0) {
+                        header(compact: compact, overlay: overlay)
+                        NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: Binding(get: { panelState.libraryQuery }, set: { panelState.searchQuery = $0 }),
+                                     newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder,
+                                     openResult: { panelController?.openSearchResult($0) },
+                                     panelState: panelState)
+                    }
                 }
+                .frame(width: width)
+                .overlay(alignment: .trailing) {
+                    if split { sidebarDividerHandle(panelWidth: panelWidth) }
+                }
+                .opacity(split || overlay ? 1 : 0)
+                .accessibilityHidden(!split && !overlay)
+                .allowsHitTesting(split || overlay)
+            }
+            if let deleted = store.lastDeleted, deleted.id != undoBarTimedOut {
+                UndoDeleteBar(deleted: deleted) { undoLastDelete(store: store, panelState: panelState) }
+                    .onHover { undoHovered = $0 }
+                    .task(id: undoHovered ? nil : deleted.id) {
+                        guard !undoHovered else { return }
+                        try? await Task.sleep(for: UndoDeleteBar.shownFor)
+                        if !Task.isCancelled { undoBarTimedOut = deleted.id }
+                    }
             }
         }
+        .onChange(of: store.lastDeleted?.id) { _, id in
+            if id == nil { undoBarTimedOut = nil; undoHovered = false }
+        }
+        .onChange(of: split) { _, isSplit in
+            panelState.showingLibrary = !isSplit && ((panelState.searchFocused && panelState.searchScope == .all) || panelState.renamingFolder != nil)
+        }
+        .alert("Sidekick couldn’t complete the action", isPresented: Binding(
+            get: { panelState.problem != nil }, set: { if !$0 { panelState.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(panelState.problem ?? "") }
         .overlay(alignment: .leading) {
             ResizeHandleView(
                 onDrag: { newWidth in panelController?.resizePanel(to: newWidth) },
@@ -182,10 +173,7 @@ struct SidebarView: View {
                 panelState.selectedNoteID = store.notes.first?.id
             }
             // Check whether the configured notes folder exists
-            let configured = Defaults.store.string(forKey: Defaults.notesFolder) ?? ""
-            let folder = configured.isEmpty
-                ? StorageLocation.defaultNotesFolder
-                : URL(fileURLWithPath: configured)
+            let folder = store.notesFolderURL
             var isDir: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir)
             if !exists || !isDir.boolValue {
@@ -198,7 +186,7 @@ struct SidebarView: View {
         }
         // A note selected outside the search results (a new note, a delete's successor) must show in the sidebar.
         .onChange(of: panelState.selectedNoteID) { _, id in
-            guard let id, !NoteSearch.terms(panelState.searchQuery).isEmpty,
+            guard let id, !NoteSearch.terms(panelState.libraryQuery).isEmpty,
                   !NoteSearch.results(store.notes, query: panelState.searchQuery).contains(where: { $0.id == id })
             else { return }
             panelState.searchQuery = ""
@@ -251,11 +239,22 @@ struct SidebarView: View {
         }
     }
 
+    private func toggleSidebar(in layout: PanelState.Layout) {
+        if layout == .compact {
+            panelState.showingLibrary.toggle()
+            if panelState.showingLibrary { panelController?.panel?.makeFirstResponder(nil) }
+        } else {
+            panelState.showingLibrary = false
+            panelState.focusMode.toggle()
+            panelController?.focusEditor()
+        }
+    }
+
     private func createNote() {
         Task { @MainActor in
             do {
                 let note = try await store.create()
-                panelState.selectedNoteID = note.id
+                panelState.selectNew(note.id)
             } catch {
                 NSLog("[Sidekick] create failed: \(error.localizedDescription)")
                 createError = true
@@ -315,6 +314,7 @@ struct SettingsButton: View {
         } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 13, weight: .medium))
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .help("Settings (⌘,)")

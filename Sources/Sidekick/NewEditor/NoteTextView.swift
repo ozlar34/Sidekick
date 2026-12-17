@@ -45,8 +45,28 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         scrollRangeToVisible(selectedRange())
     }
 
+    private var highlightedMatch: NSRange?
+
+    func clearSearchHighlight() {
+        if let match = highlightedMatch, let storage = textStorage {
+            let range = NSIntersectionRange(match, NSRange(location: 0, length: storage.length))
+            if range.length > 0 { NoteTextEngine.shadeMatch(range, in: self, enabled: false) }
+        }
+        highlightedMatch = nil
+    }
+
+    /// Find without selecting the text. Typing in the note must never overwrite a match.
+    func showLocalMatch(_ range: NSRange?) {
+        clearSearchHighlight()
+        guard let range, NSMaxRange(range) <= content.storage.length else { return }
+        highlightedMatch = range
+        NoteTextEngine.shadeMatch(range, in: self, enabled: true)
+        scrollRangeToVisible(range)
+    }
+
     /// The find indicator is transient and never makes the next keystroke replace the hit.
     func revealSearchResult(_ query: String) {
+        clearSearchHighlight()
         guard let range = NoteSearch.editorRange(in: document, query: query),
               NSMaxRange(range) <= content.storage.length else {
             NoteTextEngine.restoreScrollPosition(content.savedScrollOrigin, in: self)
@@ -55,6 +75,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         // Keep typing local to the passage, even if an old selection was saved elsewhere.
         setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
         scrollRangeToVisible(range)
+        highlightedMatch = range
+        NoteTextEngine.shadeMatch(range, in: self, enabled: true)
         showFindIndicator(for: range)
     }
 
@@ -88,17 +110,28 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         return String(digits) + String(delimiter)
     }
 
-    /// Gives every numbered paragraph in `range` (all when nil) the text indent its own number needs, so that `10.` and
-    /// `100.` keep the gap of `9.`. Attributes only; derived from the document, so it is not an undo step.
-    func refreshNumberGutters(in range: NSRange?) {
+    /// Each pair of spaces or tab adds one gutter. Limit the visual inset in narrow panels.
+    private func bulletOffset(at index: Int) -> CGFloat {
+        guard document.blocks.indices.contains(index) else { return 0 }
+        let prefix = document.blocks[index].prefix.prefix(while: { $0 == " " || $0 == "\t" })
+        let columns = prefix.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+        return CGFloat(min(8, columns)) * NoteBuffer.indent(for: .bullet) / 2
+    }
+
+    /// Keep the hanging indent in sync with literal list prefixes without changing the note or undo history.
+    func refreshListGutters(in range: NSRange?) {
         guard let storage = textStorage, storage.length > 0 else { return }
         let ns = storage.string as NSString
         var changes: [(NSRange, NSParagraphStyle)] = []
         for (i, para) in NoteBuffer.paragraphRanges(in: ns).enumerated() where para.location < ns.length {
             if let r = range, NSMaxRange(para) + 1 < r.location - 1 || para.location > NSMaxRange(r) + 1 { continue }
-            guard NoteBuffer.kind(fromAttribute: storage.attribute(.noteBlockKind, at: para.location, effectiveRange: nil)) == .numbered,
-                  let text = literalMarker(ofBlock: i) else { continue }
-            let wanted = NoteBuffer.paragraphStyle(for: .numbered, numberText: text)
+            let kind = NoteBuffer.kind(fromAttribute: storage.attribute(.noteBlockKind, at: para.location, effectiveRange: nil))
+            let wanted: NSParagraphStyle
+            switch kind {
+            case .numbered: wanted = NoteBuffer.paragraphStyle(for: kind, numberText: literalMarker(ofBlock: i))
+            case .bullet: wanted = NoteBuffer.paragraphStyle(for: kind, bulletOffset: bulletOffset(at: i))
+            default: continue
+            }
             let current = storage.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle
             if current?.firstLineHeadIndent != wanted.firstLineHeadIndent {
                 changes.append((NSRange(location: para.location, length: min(para.length + 1, ns.length - para.location)), wanted))
@@ -114,7 +147,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         let stack = NoteTextEngine.makeStack()
         let tv = NoteTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 0), textContainer: stack.container)
         tv.configure()
-        NoteTextEngine.configure(tv, tailKind: .paragraph) { [weak tv] index in tv?.literalMarker(ofBlock: index) }
+        NoteTextEngine.configure(tv, tailKind: .paragraph, bulletOffset: { [weak tv] i in tv?.bulletOffset(at: i) ?? 0 }) { [weak tv] index in tv?.literalMarker(ofBlock: index) }
         tv.attach(NoteContent())
         return tv
     }
@@ -128,9 +161,6 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         isRichText = true
         importsGraphics = false
         allowsUndo = true
-        // ⌘F shows the find bar above the note (not the old floating Find panel); matches highlight as you type.
-        usesFindBar = true
-        isIncrementalSearchingEnabled = true
         isEditable = true
         isSelectable = true
         // No automatic text mutation.
@@ -153,6 +183,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     /// Shows another open note's content in this view: its storage, undo history and selection.
     func attach(_ new: NoteContent) {
         guard new !== content || textStorage !== new.storage else { return }
+        clearSearchHighlight()
         formatStateSuspended = true
         defer {
             formatStateSuspended = false
@@ -171,7 +202,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         isEditable = new.isEditable
         refreshTableFit()
         NoteTextEngine.setTailKind(new.tailKind, in: self)
-        refreshNumberGutters(in: nil)
+        refreshListGutters(in: nil)
         let length = new.storage.length
         let sel = new.savedSelection
         setSelectedRange(NSRange(location: min(sel.location, length), length: min(sel.length, max(0, length - sel.location))))
@@ -186,7 +217,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         linkField?.dismiss()
         content.reload(markdown: markdown)
         NoteTextEngine.setTailKind(content.tailKind, in: self)
-        refreshNumberGutters(in: nil)
+        refreshListGutters(in: nil)
         refreshTableFit()
         pendingStyleRange = nil
         setSelectedRange(NSRange(location: 0, length: 0))
@@ -227,12 +258,22 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         refreshTableFit()
     }
 
-    /// Fits the tables to the panel (attributes only, not an undo step).
+    private var fittingTables = false
+
     private func refreshTableFit() {
-        guard let storage = textStorage, let tc = textContainer, storage.length > 0, tc.size.width > 0, tc.size.width < 100_000 else { return }
+        guard !fittingTables, let storage = textStorage, let tc = textContainer else { return }
+        let scroll = enclosingScrollView
+        let viewport = scroll?.hasHorizontalScroller == true ? (scroll?.contentSize.width ?? frame.width) : frame.width
+        let margin = 2 * (textContainerInset.width + tc.lineFragmentPadding)
+        guard viewport > margin + 10, viewport < 100_000 else { return }
+        fittingTables = true
+        defer { fittingTables = false }
         storage.beginEditing()
-        NoteBuffer.fitTables(storage, available: tc.size.width - 2 * tc.lineFragmentPadding)
+        let needed = NoteBuffer.fitTables(storage, available: viewport - margin)
         storage.endEditing()
+        if scroll?.hasHorizontalScroller == true, abs(frame.width - (needed + margin)) > 0.1 {
+            super.setFrameSize(NSSize(width: needed + margin, height: frame.height))
+        }
     }
 
     /// Tab is the column separator of a table row, so it is not a character a cell can hold: it does nothing there.
@@ -244,14 +285,21 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     // MARK: Buffer -> document
 
     override func didChangeText() {
+        clearSearchHighlight()
         super.didChangeText()
         let edited = pendingStyleRange
         dismissIdleLinkCard()
         // Only typing sets it again (after this call): undo, redo, a format command or a removed link never do.
         typedURLCaret = nil
         normalizeStyle()
+        // Clearing the body should not leave an invisible heading for the next line.
+        // An explicitly typed "# " conversion starts from a paragraph, so it still works.
+        if string.isEmpty, case .heading = tailKind, case .heading = document.blocks.first?.kind,
+           undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            tailKind = .paragraph
+        }
         content.storageDidChange()
-        refreshNumberGutters(in: edited)
+        refreshListGutters(in: edited)
         NoteTextEngine.setTailKind(content.tailKind, in: self)
         refreshTailTypingAttributes()
         refreshFoundLinks()
@@ -277,7 +325,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         let ns = string as NSString
         guard sel.length == 0, sel.location == ns.length, sel.location == 0 || ns.character(at: sel.location - 1) == 0x0A else { return }
         var attrs = NoteBuffer.typingAttributes(for: tailKind)
-        if tailKind == .numbered {
+        if tailKind == .bullet {
+            attrs[.paragraphStyle] = NoteBuffer.paragraphStyle(for: .bullet, bulletOffset: bulletOffset(at: NoteBuffer.paragraphRanges(in: ns).count - 1))
+        } else if tailKind == .numbered {
             attrs[.paragraphStyle] = NoteBuffer.paragraphStyle(for: .numbered, numberText: literalMarker(ofBlock: NoteBuffer.paragraphRanges(in: ns).count - 1))
         }
         typingAttributes = attrs
@@ -645,6 +695,12 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     /// that was made plain text on purpose stays plain text.
     var typedURLCaret: Int?
 
+    @objc func toggleCurrentTask(_ sender: Any?) {
+        guard isEditable, let (_, para) = paragraph(at: selectedRange().location),
+              case .checklist(let checked) = kind(of: para) else { return }
+        toggleCheckbox(at: para.location, checked: checked)
+    }
+
     private func toggleCheckbox(at start: Int, checked: Bool) {
         let new = BlockKind.checklist(checked: !checked)
         guard let (_, para) = paragraph(at: start) else { return }
@@ -703,6 +759,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
             if let armed = armedTyping, armed.location == sel.location { typingAttributes = typingAttributesAtEdge(of: sel.location, armed: armed.attributes) }
             else { typingAttributes = typingAttributesAtEdge(of: sel.location) }
         }
+        if isPlainText, !hasMarkedText(), replacesHeadingBody(sel) {
+            typingAttributes = NoteBuffer.typingAttributes(for: .paragraph)
+        }
         armedTyping = nil
         let typedAttributes = typingAttributes
         super.insertText(string, replacementRange: replacementRange)
@@ -711,6 +770,13 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         if convertSlashDividerIfTyped() { return }
         // One typed character can complete a typed-markdown trigger (`- `, `**x**`, a bare URL, ...).
         if isPlainText, sel.length == 0, typed.count == 1, let ch = typed.first { applyTypedMarkdown(typed: ch, typedAttributes: typedAttributes) }
+    }
+
+    /// Replacing the whole note with plain text starts a new body. Editing within a heading retains its style.
+    func replacesHeadingBody(_ range: NSRange) -> Bool {
+        guard range.location == 0, range.length > 0, range.length == textStorage?.length,
+              case .heading = document.blocks.first?.kind else { return false }
+        return true
     }
 
     private var insertingAtGivenRange = false

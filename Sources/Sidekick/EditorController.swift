@@ -18,6 +18,7 @@ final class EditorController: ObservableObject {
     @Published var activeInlineKinds: Set<FormattingToolbarView.InlineKind> = []
 
     /// Heading level (1-3) of the caret's line, or nil when it is not a heading.
+    @Published var canLink = false
     @Published var activeHeadingLevel: Int?
 
     /// Block kind of the caret's line (bullet, numbered, checklist, quote), or nil for plain lines.

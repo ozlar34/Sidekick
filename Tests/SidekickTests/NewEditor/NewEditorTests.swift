@@ -23,6 +23,52 @@ final class NewEditorTests: XCTestCase {
         XCTAssertEqual(h.markdown, "# Title\n\nHello **bold** world\n## Sub\n")
     }
 
+    func testNewBodyStartsPlainAfterOpeningAHeadingNote() throws {
+        let h = NewEditorHost(markdown: "# Previous\nText\n")
+        h.select(0)
+        h.textView.attach(NoteContent())
+        h.type("First line\nSecond line")
+        XCTAssertEqual(h.textView.blockKinds, ["p", "p"])
+        let storage = try XCTUnwrap(h.textView.textStorage)
+        for offset in [0, 11] {
+            let font = try XCTUnwrap(storage.attribute(.font, at: offset, effectiveRange: nil) as? NSFont)
+            XCTAssertEqual(font.pointSize, 15)
+        }
+    }
+
+    func testReplacingTheWholeBodyDoesNotCarryAHeadingIntoNewText() {
+        for source in ["# Old", "# Old\n", "## Old\nBody\n", "# Old\nBody", "Body\n# Old"] {
+            for clearFirst in [true, false] {
+                let h = NewEditorHost(markdown: source)
+                h.textView.selectAll(nil)
+                if clearFirst { h.press(.backspace) }
+                h.type("Plain")
+                XCTAssertEqual(h.textView.blockKinds, ["p"], "source \(source.debugDescription), clear \(clearFirst)")
+                XCTAssertEqual(h.markdown.trimmingCharacters(in: .newlines), "Plain")
+            }
+        }
+    }
+
+    func testUndoAfterReplacingAHeadingRestoresTheOriginalNote() {
+        let source = "# Old\nBody\n"
+        let h = NewEditorHost(markdown: source)
+        h.textView.selectAll(nil)
+        h.type("P")
+        h.undo()
+        XCTAssertEqual(h.markdown, source)
+        XCTAssertEqual(h.textView.blockKinds, ["h1", "p"])
+    }
+
+    func testHeadingEditsAndExplicitFirstLineHeadingsStayHeadings() {
+        let h = NewEditorHost(markdown: "# Old\nBody\n")
+        h.textView.setSelectedRange(NSRange(location: 0, length: 3))
+        h.type("New")
+        XCTAssertEqual(h.markdown, "# New\nBody\n")
+        let empty = NewEditorHost(markdown: "")
+        empty.type("# Intentional\nBody")
+        XCTAssertEqual(empty.textView.blockKinds, ["h1", "p"])
+    }
+
     func testTypingSavesAndEditsOnlyTheEditedBlock() {
         let source = "# Title\r\n\r\nHello __bold__ world\r\nlast line"
         let h = NewEditorHost(markdown: source)

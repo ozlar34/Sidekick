@@ -122,7 +122,7 @@ extension NoteTextView {
         replace(whole, with: out, caret: para.location + bufferLength(of: c.caret, in: c.runs))
         if let n = c.number {
             content.setNumber(n, ofBlock: index)
-            refreshNumberGutters(in: nil)
+            refreshListGutters(in: nil)
             needsDisplay = true
             onMarkdownChange?(content.markdown)
         }

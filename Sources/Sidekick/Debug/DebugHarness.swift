@@ -168,6 +168,10 @@ final class DebugHarness {
         out["panelVisible"] = panel?.isVisible ?? false
         out["panelIsKey"] = panel?.isKeyWindow ?? false
         out["appIsActive"] = NSApp.isActive
+        let search = app.panelController.panelState
+        out["search"] = ["visible": search.searchVisible, "focused": search.searchFocused,
+                         "scope": search.searchScope == .note ? "note" : "all", "query": search.searchQuery,
+                         "matches": search.localMatches.count, "index": search.localIndex, "library": search.showingLibrary] as [String: Any]
         out["headless"] = HeadlessMode.isOn
         out["screens"] = NSScreen.screens.map { ["frame": rect($0.frame), "visible": rect($0.visibleFrame), "scale": $0.backingScaleFactor] }
         if let panel {
@@ -280,6 +284,8 @@ final class DebugHarness {
 
     /// Sets the sidebar's search text: `{"query": "..."}` (empty clears it). The field itself keeps no focus.
     private func search(_ json: [String: Any]) -> [String: Any] {
+        app.panelController.panelState.searchVisible = true
+        app.panelController.panelState.searchScope = .all
         app.panelController.panelState.searchQuery = json["query"] as? String ?? ""
         return ["query": app.panelController.panelState.searchQuery]
     }
@@ -298,11 +304,11 @@ final class DebugHarness {
     }
 
     /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default), or
-    /// in the sidebar's search field: `{"target": "search"}` (the same request as Find > Search Notes).
+    /// in the shared search field.
     private func focus(_ json: [String: Any]) throws -> [String: Any] {
         guard let panel else { throw fail("no panel") }
         if json["target"] as? String == "search" {
-            app.panelController.panelState.searchFocusRequest += 1
+            app.panelController.beginSearch()
             return ["requested": "search"]
         }
         guard json["target"] as? String == "title" else { throw fail("target must be title or search") }

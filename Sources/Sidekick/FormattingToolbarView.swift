@@ -23,12 +23,12 @@ struct FormattingToolbarView: View {
     /// Inline styles active at the caret or on the whole selection (armed styles included).
     var activeInlineKinds: Set<InlineKind> = []
 
-    /// Apple Notes-style: a single "Aa" trigger collapses every formatting
-    /// control behind one popover. Inline buttons (B/I/U/S) and paragraph
-    /// styles (Heading / Subheading / Body / Bulleted / Numbered / Quote)
-    /// live inside `FormattingPopoverView`. Inline code (⌘⌥C) and Link (⌘K)
-    /// remain reachable via the Format menu / shortcuts but aren't surfaced
-    /// in the popover — Apple Notes itself doesn't either.
+    var link: () -> Void = {}
+    var canLink = false
+    var layout: PanelState.Layout = .split
+    var toggleSidebar: () -> Void = {}
+    var addNote: (() -> Void)?
+
     @State private var popoverShown = false
 
     var body: some View {
@@ -54,7 +54,21 @@ struct FormattingToolbarView: View {
                 isActive: activeLinePrefix == .checklist
             ) { perform(.checklist) }
 
+            FormatButton(systemName: "link", tooltip: canLink ? "Edit link (⌘K)" : "Select text or place the caret in a link",
+                         accessibilityLabel: "Link", isActive: false, action: link)
+                .disabled(!canLink).opacity(canLink ? 1 : 0.45)
+            FormatButton(systemName: "magnifyingglass", tooltip: "Find (⌘F or ⌃F)", accessibilityLabel: "Find",
+                         isActive: false) { (NSApp.delegate as? AppDelegate)?.panelController.beginSearch() }
             Spacer()
+            if let addNote {
+                FormatButton(systemName: "plus", tooltip: "New Note (⌘N)", accessibilityLabel: "New Note",
+                             isActive: false, action: addNote)
+            }
+            // Keep the toggle at the trailing edge in both states, even when New Note appears.
+            if let label = layout.sidebarAction {
+                FormatButton(systemName: "sidebar.left", tooltip: label, accessibilityLabel: label,
+                             isActive: layout == .focused, action: toggleSidebar)
+            }
         }
     }
 }
@@ -133,21 +147,6 @@ private struct FormatPopoverTrigger: View {
     }
 }
 
-/// Apple Notes-style formatting panel. Two regions:
-///   • Inline row: B / I / U / S — tapping toggles the style and closes the popover.
-///   • Paragraph styles: Heading / Subheading / Body / Bulleted List /
-///     Numbered List / Block Quote. Tap applies and CLOSES the popover —
-///     these are mutually exclusive picks, not stackable toggles. Heading
-///     levels show a leading checkmark when the caret's line matches; list
-///     types currently never show a checkmark (active-state line-prefix
-///     tracking is a follow-up — Apple Notes also doesn't track these
-///     visually for non-heading rows).
-///
-/// Heading 3 is intentionally absent from the popover (parity with Apple
-/// Notes' two-level Title/Heading-Subheading scheme — Title lives in its
-/// own field above the toolbar, so the popover starts at H1). The ⌘⌥3
-/// shortcut still fires `formatHeading3` via AppDelegate; this hides H3
-/// from the visual surface only.
 private struct FormattingPopoverView: View {
     let perform: (NoteFormatCommand) -> Void
     let activeHeadingLevel: Int?
@@ -189,6 +188,9 @@ private struct FormattingPopoverView: View {
                     accessibilityLabel: "Strikethrough",
                     isActive: activeInlineKinds.contains(.strikethrough)
                 ) { perform(.strikethrough); dismiss() }
+                FormatButton(systemName: "chevron.left.forwardslash.chevron.right",
+                             tooltip: "Inline Code (⌥⌘C)", accessibilityLabel: "Inline Code",
+                             isActive: activeInlineKinds.contains(.code)) { perform(.code); dismiss() }
             }
             .padding(.horizontal, 8)
             .padding(.top, 8)
@@ -210,6 +212,8 @@ private struct FormattingPopoverView: View {
                     isActive: activeHeadingLevel == 2
                 ) { perform(.heading(2)); dismiss() }
 
+                ParagraphStyleRow(label: "Heading 3", labelFont: .system(size: 14, weight: .medium),
+                                  isActive: activeHeadingLevel == 3) { perform(.heading(3)); dismiss() }
                 ParagraphStyleRow(
                     label: "Body",
                     labelFont: .system(size: 13, weight: .regular),

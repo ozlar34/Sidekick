@@ -300,8 +300,10 @@ extension NoteTextView {
 
     /// Hands what the toolbar shows to `controller`, now and after every change of caret, selection or text.
     func bindFormatState(to controller: EditorController) {
-        onFormatStateChange = { [weak controller] state in
+        onFormatStateChange = { [weak controller, weak self] state in
             guard let c = controller else { return }
+            let canLink = self?.linkTarget() != nil
+            if c.canLink != canLink { c.canLink = canLink }
             if c.activeInlineKinds != state.inline { c.activeInlineKinds = state.inline }
             if c.activeHeadingLevel != state.heading { c.activeHeadingLevel = state.heading }
             if c.activeLinePrefix != state.block { c.activeLinePrefix = state.block }

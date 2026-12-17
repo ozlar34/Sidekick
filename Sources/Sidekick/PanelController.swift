@@ -126,6 +126,7 @@ final class PanelController {
             return true
         }
 
+        panel.handleSearchKey = { [weak self] in self?.handleSearchKey($0) ?? false }
         let rootView = SidebarView(store: store, panelState: panelState)
             .environment(\.setDocumentEdited) { [weak panel] edited in
                 panel?.isDocumentEdited = edited
@@ -168,7 +169,7 @@ final class PanelController {
     // brief overlap with an adjacent screen happens only at near-zero alpha,
     // making any bleed imperceptible, while still giving a clear right-to-left
     // slide feel.
-    private let slideOffset: CGFloat = 20
+    private var slideOffset: CGFloat { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 20 }
 
     private func slideIn(to finalFrame: NSRect) {
         guard let panel else { return }
@@ -201,7 +202,7 @@ final class PanelController {
         }
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = slideDuration
+            ctx.duration = slideOffset == 0 ? 0.06 : slideDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(finalFrame, display: true)
             panel.animator().alphaValue = 1.0
@@ -218,7 +219,7 @@ final class PanelController {
                               height: panel.frame.height)
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = slideDuration
+            ctx.duration = slideOffset == 0 ? 0.06 : slideDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().setFrame(endFrame, display: true)
             panel.animator().alphaValue = 0
@@ -244,37 +245,25 @@ final class PanelController {
                 // keyCode 53 == Escape. Gate on panel identity so we don't swallow
                 // Escape elsewhere in the process.
                 if event.keyCode == 53, event.window === self?.panel {
-                    // An open find bar closes first, then a search being typed clears or a folder rename is dropped; the next Escape hides the panel.
-                    if self?.closeFindBar() == true { return nil }
-                    if self?.clearSearchBeingTyped() == true { return nil }
+                    // The panel routes search keys itself, including Escape unless an IME is composing.
+                    if self?.panelState.searchVisible == true { return event }
+                    if let tv = Self.editor(in: self?.panel?.contentView), let card = tv.linkField {
+                        card.dismiss()
+                        self?.focusEditor()
+                        return nil
+                    }
                     if self?.cancelFolderRename() == true { return nil }
+                    if let self, self.panelState.showingLibrary && self.panelState.layout(at: self.panelWidth) != .split {
+                        self.panelState.showingLibrary = false
+                        self.focusEditor()
+                        return nil
+                    }
                     self?.slideOut()
                     return nil   // swallow so Escape doesn't leak further
                 }
                 return event
             }
         }
-    }
-
-    /// Closes the editor's find bar and puts the caret back in the note. False when no find bar is open.
-    private func closeFindBar() -> Bool {
-        guard let tv = Self.editor(in: panel?.contentView),
-              let scrollView = tv.enclosingScrollView, scrollView.isFindBarVisible else { return false }
-        let hide = NSMenuItem()
-        hide.tag = NSTextFinder.Action.hideFindInterface.rawValue
-        tv.performTextFinderAction(hide)
-        panel?.makeFirstResponder(tv)
-        return true
-    }
-
-    /// Empties the sidebar's search while its field has the caret, and puts the caret back in the note. False when
-    /// the field is not being typed in or is already empty.
-    private func clearSearchBeingTyped() -> Bool {
-        guard !panelState.searchQuery.isEmpty,
-              let fieldEditor = panel?.firstResponder as? NSTextView, fieldEditor.isFieldEditor else { return false }
-        panelState.searchQuery = ""
-        focusEditor()
-        return true
     }
 
     /// Escape while a folder is renamed keeps its old name. Returns false when no rename has the caret.
@@ -295,10 +284,12 @@ final class PanelController {
     func openSearchResult(_ id: UUID) {
         let query = panelState.searchQuery
         let switching = panelState.selectedNoteID != id
+        panelState.showingLibrary = false
+        panelState.highlightedResult = id
         panelState.selectedNoteID = id
         // Wait for SwiftUI to attach the new storage. Ignore an activation superseded by another search.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.panelState.selectedNoteID == id, self.panelState.searchQuery == query,
+            guard let self, self.panelState.selectedNoteID == id, self.panelState.libraryQuery == query,
                   let tv = Self.editor(in: self.panel?.contentView),
                   tv.content === self.store?.openNote(id)?.content else { return }
             if !switching { tv.content.savedScrollOrigin = tv.visibleRect.origin }
@@ -307,7 +298,7 @@ final class PanelController {
         }
     }
 
-    private static func editor(in view: NSView?) -> NoteTextView? {
+    static func editor(in view: NSView?) -> NoteTextView? {
         guard let view else { return nil }
         if let tv = view as? NoteTextView { return tv }
         return view.subviews.lazy.compactMap { editor(in: $0) }.first

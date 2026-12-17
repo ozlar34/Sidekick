@@ -172,7 +172,7 @@ extension NoteTextView {
         guard isEditable, !raw.isEmpty, let (_, startPara) = paragraph(at: range.location), let (_, endPara) = paragraph(at: NSMaxRange(range))
         else { return nil }
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        let startKind = kind(of: startPara)
+        let startKind = replacesHeadingBody(range) ? .paragraph : kind(of: startPara)
         if startKind == .fence || startKind == .table {
             // A cell takes the lines as one text: a line break at the end (copied whole lines) would leave a blank in it.
             var cell = text

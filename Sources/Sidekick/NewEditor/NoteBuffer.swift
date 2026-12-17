@@ -230,7 +230,7 @@ enum NoteBuffer {
         case .quote:   // italic
             return NSFontManager.shared.convert(NSFont.systemFont(ofSize: 15, weight: bold ? .bold : .regular), toHaveTrait: .italicFontMask)
         case .heading(let level):
-            let size: CGFloat = level == 1 ? 28 : level == 2 ? 22 : 18
+            let size: CGFloat = level == 1 ? 25 : level == 2 ? 19 : 17
             return NSFont.systemFont(ofSize: size, weight: bold ? .bold : .semibold)
         }
     }
@@ -245,7 +245,7 @@ enum NoteBuffer {
     /// marker (bullet, number, checkbox) has room on the left. Quotes are indented as a block.
     static func indent(for kind: BlockKind) -> CGFloat {
         switch kind {
-        case .bullet: return 11   // text starts after the bullet glyph and a space
+        case .bullet: return 18   // align with checklist text
         case .numbered: return 17   // one-digit number; `numberIndent` widens it for longer ones
         case .checklist: return 18   // 14 pt box column + 4 pt gap
         case .quote: return 18
@@ -266,7 +266,7 @@ enum NoteBuffer {
     static func numberIndent(for text: String) -> CGFloat { numberWidth(text) + numberGap }
 
     /// Paragraph style of `kind`; a numbered item takes the gutter its own number needs (`numberText`, e.g. `10.`).
-    static func paragraphStyle(for kind: BlockKind, numberText: String? = nil) -> NSParagraphStyle {
+    static func paragraphStyle(for kind: BlockKind, numberText: String? = nil, bulletOffset: CGFloat = 0) -> NSParagraphStyle {
         func style(_ line: CGFloat, _ spacing: CGFloat, indent: CGFloat = 0, before: CGFloat = 0) -> NSParagraphStyle {
             let s = NSMutableParagraphStyle()
             s.minimumLineHeight = line; s.maximumLineHeight = line; s.paragraphSpacing = spacing; s.paragraphSpacingBefore = before
@@ -279,15 +279,16 @@ enum NoteBuffer {
         case .table: return style(26, 8, before: 8)
         case .quote: return style(20, 1, indent: indent(for: kind))
         case .numbered: return style(20, 7, indent: numberText.map(numberIndent(for:)) ?? indent(for: kind))
-        case .bullet, .checklist: return style(20, 7, indent: indent(for: kind))   // list rows have air between them
-        case .heading(let level): return level == 1 ? style(32, 4) : level == 2 ? style(26, 3) : style(22, 2)
+        case .bullet: return style(20, 4, indent: indent(for: kind) + bulletOffset)
+        case .checklist: return style(20, 7, indent: indent(for: kind))
+        case .heading(let level): return level == 1 ? style(29, 4) : level == 2 ? style(24, 3) : style(22, 2)
         }
     }
 
     /// Text colour of a paragraph: checked items are dimmed, quotes are secondary.
     static func color(for kind: BlockKind) -> NSColor {
         switch kind {
-        case .checklist(checked: true): return .tertiaryLabelColor
+        case .checklist(checked: true): return .secondaryLabelColor
         case .quote: return .secondaryLabelColor
         default: return .textColor
         }
@@ -354,13 +355,31 @@ enum NoteBuffer {
     /// (the first line) is semibold, as today.
     /// Re-fits the tab stops of every table in `storage` to `available` points of text width (a panel narrower than a
     /// table). Attributes only: derived from the text, so it is not an undo step.
-    static func fitTables(_ storage: NSTextStorage, available: CGFloat) {
+    @discardableResult
+    static func fitTables(_ storage: NSTextStorage, available: CGFloat) -> CGFloat {
         let ns = storage.string as NSString
-        for para in paragraphRanges(in: ns) where para.location < ns.length {
-            guard kind(fromAttribute: storage.attribute(.noteBlockKind, at: para.location, effectiveRange: nil)) == .table else { continue }
+        let paragraphs = paragraphRanges(in: ns)
+        var required = available
+        var regular = [NSRange]()
+        for para in paragraphs where para.location < ns.length {
             let range = NSRange(location: para.location, length: min(para.length + 1, ns.length - para.location))
-            styleTable(storage, range: range, available: available)
+            if kind(fromAttribute: storage.attribute(.noteBlockKind, at: para.location, effectiveRange: nil)) == .table {
+                styleTable(storage, range: range, available: available)
+                let style = storage.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle
+                required = max(required, style?.tabStops.last?.location ?? 0)
+            } else {
+                regular.append(range)
+            }
         }
+        // When the grid is wider than the viewport keep prose wrapped to the visible page.
+        let tail = required > available ? available : 0
+        for range in regular {
+            guard let style = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle,
+                  style.tailIndent != tail, let wrapped = style.mutableCopy() as? NSMutableParagraphStyle else { continue }
+            wrapped.tailIndent = tail
+            storage.addAttribute(.paragraphStyle, value: wrapped, range: range)
+        }
+        return required
     }
 
     private static func styleTable(_ storage: NSTextStorage, range: NSRange, available: CGFloat = .greatestFiniteMagnitude) {
@@ -405,9 +424,7 @@ enum NoteBuffer {
     /// so the last stop is the table's right edge plus one padding.
     static func tableStops(columnWidths: [CGFloat]) -> [CGFloat] { tableFit(columnWidths: columnWidths, available: .greatestFiniteMagnitude).stops }
 
-    /// Tab stops and cell padding for columns of the given text widths in `available` points. A table that does not
-    /// fit first gives up padding (down to `tableTightPadding`), then the widest columns give up width, so that a
-    /// row stays on one line and the grid stays inside the panel.
+    /// Never cap columns below their contents. An overflowing grid scrolls horizontally.
     static func tableFit(columnWidths: [CGFloat], available: CGFloat) -> (stops: [CGFloat], padding: CGFloat) {
         func widths(_ pad: CGFloat) -> [CGFloat] { columnWidths.map { max($0 + 2 * pad, tableMinimumColumn) } }
         var pad = tableCellPadding
@@ -415,13 +432,6 @@ enum NoteBuffer {
         if cols.reduce(0, +) > available {
             pad = tableTightPadding
             cols = columnWidths.map { max($0 + 2 * pad, 2 * pad + 8) }
-            // Water-filling: the widest columns are cut to a common level until the table fits.
-            if cols.reduce(0, +) > available, !cols.isEmpty {
-                let floorWidth = 2 * pad + 8
-                var level = cols.max() ?? 0
-                while level > floorWidth, cols.map({ min($0, level) }).reduce(0, +) > available { level -= 1 }
-                cols = cols.map { min($0, level) }
-            }
         }
         var stops: [CGFloat] = []
         var x: CGFloat = 0

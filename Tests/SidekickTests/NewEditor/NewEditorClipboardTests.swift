@@ -153,6 +153,19 @@ final class NewEditorClipboardTests: XCTestCase {
 
     // MARK: 2. paste
 
+    func testPastingOverAWholeHeadingNoteUsesTheIncomingStyle() {
+        let source = "# Old\nNotes\n"
+        for (text, kind) in [("Plain", "p"), ("## Section", "h2")] {
+            let h = host(source)
+            h.textView.selectAll(nil)
+            pasteText(h, text)
+            XCTAssertEqual(h.textView.blockKinds, [kind])
+            XCTAssertEqual(Self.withoutFinalLineBreak(h.markdown), text)
+            h.undo()
+            XCTAssertEqual(h.markdown, source)
+        }
+    }
+
     func testPastedMarkdownBecomesFormattedContent() {
         let h = host("")
         pasteText(h, "# Title\n- one\n- [ ] two **b**\n> q\n---\n`c` and [l](http://a.b)")
