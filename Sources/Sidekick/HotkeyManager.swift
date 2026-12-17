@@ -8,7 +8,7 @@ import KeyboardShortcuts
 extension KeyboardShortcuts.Name {
     static let togglePanel = Self(
         "togglePanel",
-        default: .init(.n, modifiers: [.control, .option, .command])
+        default: .init(Defaults.isolated ? .p : .n, modifiers: [.control, .option, .command])
     )
 }
 

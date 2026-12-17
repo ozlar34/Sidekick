@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import Foundation
 
 // IN-07: @MainActor propagation. `panelController = PanelController()` is a
@@ -31,13 +32,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var firstRunController: FirstRunWindowController?
 
-    /// Shows the one-time welcome window on a first launch (see `FirstRun.shouldShow`).
-    private func showFirstRunIfNeeded(folder: URL) {
-        guard FirstRun.shouldShow() else { return }
+    @objc private func showWelcome() {
+        guard let folder = store?.notesFolderURL else { return }
+        if let controller = firstRunController, controller.window?.isVisible == true {
+            controller.show()
+            return
+        }
         let controller = FirstRunWindowController(
             folder: folder,
             openSettings: { [weak self] in self?.openSettings() },
-            startWriting: { [weak self] in self?.panelController.toggle() })
+            startWriting: { [weak self] in
+                guard let self else { return }
+                if self.panelController.panel?.isVisible != true { self.panelController.toggle() }
+                self.panelController.focusEditor()
+            })
         firstRunController = controller
         controller.show()
     }
@@ -83,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(NSMenuItem.separator())
 
         appMenu.addItem(NSMenuItem(
-            title: "Quit Sidekick",
+            title: Defaults.isPreview ? "Quit Sidekick Preview" : "Quit Sidekick",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         ))
@@ -186,13 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
 
         editMenu.addItem(NSMenuItem.separator())
-        let findItem = Self.makeFindMenuItem()
-        let searchItem = NSMenuItem(title: "Search All Notes", action: #selector(searchAllNotes(_:)), keyEquivalent: "f")
-        searchItem.keyEquivalentModifierMask = [.command, .shift]
-        searchItem.target = self
-        findItem.submenu?.addItem(.separator())
-        findItem.submenu?.addItem(searchItem)
-        editMenu.addItem(findItem)
+        editMenu.addItem(makeFindMenuItem())
 
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
@@ -294,6 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checklistItem.keyEquivalentModifierMask = [.command, .shift]
         checklistItem.target = self
         formatMenu.addItem(checklistItem)
+        let toggleTask = NSMenuItem(title: "Toggle Completed", action: #selector(NoteTextView.toggleCurrentTask(_:)), keyEquivalent: "\r")
+        toggleTask.keyEquivalentModifierMask = [.command]
+        formatMenu.addItem(toggleTask)
 
         formatMenu.addItem(NSMenuItem.separator())
 
@@ -398,6 +403,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Wire button to a click handler instead of assigning item.menu —
             // setting .menu makes AppKit show the menu on any click and swallows
             // the action, forcing two clicks to open the panel.
+            if Defaults.isPreview {
+                button.image = NSImage(systemSymbolName: "p.square.fill", accessibilityDescription: "Sidekick Preview")
+            }
+            button.toolTip = (Defaults.isPreview ? "Sidekick Preview" : "Sidekick") + "  " +
+                (KeyboardShortcuts.getShortcut(for: .togglePanel)?.description ?? "") + "  ·  Right-click for Settings"
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -415,6 +425,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func statusItemClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            if Defaults.isPreview {
+                let welcome = NSMenuItem(title: "Welcome to Sidekick Preview", action: #selector(showWelcome), keyEquivalent: "")
+                welcome.target = self
+                menu.addItem(welcome)
+                let tour = NSMenuItem(title: "Preview Walkthrough…", action: #selector(openPreviewGuide), keyEquivalent: "")
+                tour.target = self
+                menu.addItem(tour)
+            }
             let settingsMenuItem = NSMenuItem(
                 title: "Settings",
                 action: #selector(openSettings(_:)),
@@ -424,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(settingsMenuItem)
             menu.addItem(NSMenuItem.separator())
             menu.addItem(NSMenuItem(
-                title: "Quit Sidekick",
+                title: Defaults.isPreview ? "Quit Sidekick Preview" : "Quit Sidekick",
                 action: #selector(NSApplication.terminate(_:)),
                 keyEquivalent: ""
             ))
@@ -437,6 +455,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             panelController.toggle()
         }
+    }
+
+    @objc private func openPreviewGuide() {
+        if let guide = Bundle.main.url(forResource: "Walkthrough", withExtension: "html") {
+            NSWorkspace.shared.open(guide)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard Defaults.isPreview, !flag, store != nil else { return true }
+        panelController.toggle()
+        return true
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -464,6 +494,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let override = DebugHarness.notesFolderOverride { folder = override }
         #endif
         do {
+            if Defaults.isPreview, folder == StorageLocation.defaultNotesFolder,
+               !FileManager.default.fileExists(atPath: folder.path),
+               let samples = Bundle.main.url(forResource: "SampleNotes", withExtension: nil) {
+                try FileManager.default.copyItem(at: samples, to: folder)
+            }
             let s = try NoteStore(folder: folder)
             self.store = s
             panelController.store = s              // inject BEFORE first toggle()
@@ -481,7 +516,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !ok {
                 NSLog("[Sidekick] failed to register ⌃⌥⌘N — is another app claiming it?")
             }
-            showFirstRunIfNeeded(folder: folder)
+            if FirstRun.shouldShow() || (Defaults.isPreview && CommandLine.arguments.contains("--welcome")) {
+                showWelcome()
+            } else if Defaults.isPreview {
+                panelController.toggle()
+            }
         } catch {
             NSLog("[Sidekick] NoteStore init failed: \(error.localizedDescription) — hotkey not registered")
         }
@@ -543,7 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do {
                 let note = try await store.create()
-                panelController.panelState.selectedNoteID = note.id
+                panelController.panelState.selectNew(note.id)
             } catch {
                 NSLog("[Sidekick] menu newNote failed: \(error.localizedDescription)")
             }
@@ -553,14 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File > New Folder (⇧⌘N). The sidebar's list makes it and starts its rename.
     @objc func newFolder(_ sender: Any?) {
         guard panelController.panel?.isVisible == true else { return }   // the shortcut does not ask for validation
+        panelController.closeSearch()
+        panelController.panelState.showingLibrary = panelController.panelState.layout(at: panelController.panelWidth) != .split
         panelController.panelState.newFolderRequest += 1
-    }
-
-    /// File > Reload Notes (⌘R). KBD-02. Mirrors the existing sidebar-footer
-    /// refresh button (SidebarView.swift:62-64).
-    /// Edit > Find > Search All Notes (⇧⌘F): puts the caret in the sidebar's search field.
-    @objc func searchAllNotes(_ sender: Any?) {
-        panelController.panelState.searchFocusRequest += 1
     }
 
     @objc func reloadNotes(_ sender: Any?) {
@@ -588,7 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let id = panelController.panelState.selectedNoteID,
               let note = store.notes.first(where: { $0.id == id }) else { return }
         Task { @MainActor in
-            try? await store.setPinned(id, !note.pinned)
+            do { try await store.setPinned(id, !note.pinned) } catch { panelController.panelState.problem = error.localizedDescription }
         }
     }
 
@@ -600,8 +634,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let id = panelController.panelState.selectedNoteID else { return }
         let successor = NoteRowFormatting.successorID(afterDeleting: id, in: store.notes)
         Task { @MainActor in
-            try? await store.delete(id)
-            panelController.panelState.selectedNoteID = successor
+            do {
+                try await store.delete(id)
+                panelController.panelState.selectedNoteID = successor
+            } catch { panelController.panelState.problem = error.localizedDescription }
         }
     }
 
@@ -683,7 +719,8 @@ extension AppDelegate: NSUserInterfaceValidations {
         let hasSelection = panelController.panelState.selectedNoteID != nil
 
         switch action {
-        case #selector(newNote(_:)),
+        case #selector(findInNotes(_:)),
+             #selector(newNote(_:)),
              #selector(newFolder(_:)),
              #selector(reloadNotes(_:)):
             return panelVisible                                   // D-V-05 + D-U-01
@@ -735,9 +772,16 @@ extension AppDelegate: NSUserInterfaceValidations {
 
 
 extension AppDelegate {
-    /// Edit > Find: the editor's find bar (⌘F), next and previous match (⌘G, ⇧⌘G), and Use Selection for Find (⌘E).
-    /// Each item sends performFindPanelAction: down the responder chain; its tag names the NSTextFinder action.
-    static func makeFindMenuItem() -> NSMenuItem {
+    @objc func findInNotes(_ sender: NSMenuItem) {
+        switch sender.tag {
+        case NSTextFinder.Action.nextMatch.rawValue: panelController.stepSearch(1)
+        case NSTextFinder.Action.previousMatch.rawValue: panelController.stepSearch(-1)
+        case NSTextFinder.Action.setSearchString.rawValue: panelController.beginSearch(useSelection: true)
+        default: panelController.beginSearch()
+        }
+    }
+
+    private func makeFindMenuItem() -> NSMenuItem {
         let findMenu = NSMenu(title: "Find")
         // Command-Shift-G would also match Find Next; PlainCommandMenu sends it to Find Previous.
         let entries: [(String, String, NSEvent.ModifierFlags, NSTextFinder.Action)] = [
@@ -747,7 +791,8 @@ extension AppDelegate {
             ("Use Selection for Find", "e", [.command], .setSearchString),
         ]
         for (title, key, mods, action) in entries {
-            let item = NSMenuItem(title: title, action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: key)
+            let item = NSMenuItem(title: title, action: #selector(findInNotes(_:)), keyEquivalent: key)
+            item.target = self
             item.keyEquivalentModifierMask = mods
             item.tag = action.rawValue
             findMenu.addItem(item)
@@ -761,7 +806,7 @@ extension AppDelegate {
 /// The File and Edit menus. The Edit menu answers Command plus a letter only. AppKit also matches Command-Shift-X, -C, -V and -A to the plain
 /// items (their key equivalent is lowercase), and Edit comes before Format, so Command-Shift-X cut text instead of
 /// reaching Format > Strikethrough. With Shift held the Edit menu declines, except for Redo (Command-Shift-Z) and
-/// the Find items that state Shift in their mask (Command-Shift-G, Command-Shift-F). AppKit would match those to the
+/// the Find items that state Shift in their mask (Command-Shift-G). AppKit would match those to the
 /// Command-only item of the same letter when it comes first (Find Next, Find…), so this menu sends them itself.
 final class PlainCommandMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

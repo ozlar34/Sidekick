@@ -4,7 +4,7 @@ import SwiftUI
 /// its own after `UndoDeleteBar.shownFor`, or when the next delete takes its place. ⌘Z can still undo the delete
 /// after the bar is gone (see `PanelController`).
 struct UndoDeleteBar: View {
-    static let shownFor: Duration = .seconds(4)
+    static let shownFor: Duration = .seconds(7)
 
     let deleted: DeletedNote
     let undo: () -> Void
@@ -22,7 +22,7 @@ struct UndoDeleteBar: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(-1)
-                Text("moved to the Trash")
+                Text("moved to Trash")
                     .font(.system(size: 13))
                     .lineLimit(1)
                     .fixedSize()
@@ -45,7 +45,7 @@ func undoLastDelete(store: NoteStore, panelState: PanelState) {
         do {
             if let id = try await store.undoDelete() { panelState.selectedNoteID = id }
         } catch {
-            NSLog("[Sidekick] undo delete failed: \(error.localizedDescription)")
+            panelState.problem = "Couldn’t restore the note. Check the Trash in Finder. \(error.localizedDescription)"
         }
     }
 }

@@ -160,6 +160,10 @@ final class DebugHarness {
         out["panelVisible"] = panel?.isVisible ?? false
         out["panelIsKey"] = panel?.isKeyWindow ?? false
         out["appIsActive"] = NSApp.isActive
+        let search = app.panelController.panelState
+        out["search"] = ["visible": search.searchVisible, "focused": search.searchFocused,
+                         "scope": search.searchScope == .note ? "note" : "all", "query": search.searchQuery,
+                         "matches": search.localMatches.count, "index": search.localIndex, "library": search.showingLibrary] as [String: Any]
         out["screens"] = NSScreen.screens.map { ["frame": rect($0.frame), "visible": rect($0.visibleFrame), "scale": $0.backingScaleFactor] }
         if let panel {
             out["windowFrame"] = rect(panel.frame)
@@ -271,6 +275,8 @@ final class DebugHarness {
 
     /// Sets the sidebar's search text: `{"query": "..."}` (empty clears it). The field itself keeps no focus.
     private func search(_ json: [String: Any]) -> [String: Any] {
+        app.panelController.panelState.searchVisible = true
+        app.panelController.panelState.searchScope = .all
         app.panelController.panelState.searchQuery = json["query"] as? String ?? ""
         return ["query": app.panelController.panelState.searchQuery]
     }
@@ -288,10 +294,15 @@ final class DebugHarness {
         return ["deleted": app.panelController.panelState.selectedNoteID.map { $0.uuidString } ?? NSNull()]
     }
 
-    /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default).
+    /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default), or
+    /// in the shared search field.
     private func focus(_ json: [String: Any]) throws -> [String: Any] {
         guard let panel else { throw fail("no panel") }
-        guard json["target"] as? String == "title" else { throw fail("target must be title") }
+        if json["target"] as? String == "search" {
+            app.panelController.beginSearch()
+            return ["requested": "search"]
+        }
+        guard json["target"] as? String == "title" else { throw fail("target must be title or search") }
         guard let field = Self.findTitleField(in: panel.contentView) else { throw fail("title field not mounted") }
         panel.makeFirstResponder(field)
         if let editor = field.currentEditor() {

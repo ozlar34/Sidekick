@@ -11,7 +11,7 @@ struct NoteEditorView: NSViewRepresentable {
     static func makeScrollView(for tv: NoteTextView) -> NSScrollView {
         let scrollView = NSScrollView(frame: .zero)
         scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
+        scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
         scrollView.backgroundColor = NSColor.textBackgroundColor

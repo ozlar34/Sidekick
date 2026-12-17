@@ -15,7 +15,7 @@ final class SettingsWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "Sidekick Settings"
+        window.title = Defaults.isPreview ? "Sidekick Preview Settings" : "Sidekick Settings"
         window.isReleasedWhenClosed = false
         window.level = .floating // ensures Settings stays above the floating SidekickPanel but below system alerts
         let hostingView = NSHostingView(rootView: SettingsView())

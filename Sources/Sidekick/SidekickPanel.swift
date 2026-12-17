@@ -14,6 +14,14 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
     /// did. Set by PanelController.
     var undoDeleteIfPending: (() -> Bool)?
 
+    /// Handle panel-local search keys even when a text field would consume them as editing commands.
+    var handleSearchKey: ((NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleSearchKey?(event) == true { return }
+        super.sendEvent(event)
+    }
+
     /// Nonactivating panels bypass Cocoa's global menu-bar key-equivalent
     /// dispatcher — Cmd+Z / Cmd+Shift+Z / Cmd+Q reach the *previously active*
     /// app's menu bar, not ours. Manually scan NSApp.mainMenu so items like

@@ -65,6 +65,10 @@ final class NoteLinkFieldView: NSView, NSTextFieldDelegate {
                 button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
                 button.setAccessibilityIdentifier("sidekick.link." + action.rawValue.lowercased())
                 button.sizeToFit()
+                if x + button.frame.width > width - Self.pad {
+                    x = Self.pad
+                    y += Self.rowHeight + Self.gap
+                }
                 button.frame.origin = NSPoint(x: x, y: y)
                 addSubview(button)
                 buttons.append(button)
@@ -72,7 +76,17 @@ final class NoteLinkFieldView: NSView, NSTextFieldDelegate {
             }
             y += Self.rowHeight + Self.gap
         }
-        frame.size = NSSize(width: width, height: y - Self.gap + Self.pad)
+        let done = NSButton(title: "Done", target: self, action: #selector(saveLink))
+        done.controlSize = .small
+        done.refusesFirstResponder = true
+        done.sizeToFit()
+        let x = width - Self.pad - done.frame.width
+        if let last = buttons.last, last.frame.maxX + 4 <= x {
+            y -= Self.rowHeight + Self.gap
+        }
+        done.frame.origin = NSPoint(x: x, y: y)
+        addSubview(done)
+        frame.size = NSSize(width: width, height: y + Self.rowHeight + Self.pad)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -109,6 +123,8 @@ final class NoteLinkFieldView: NSView, NSTextFieldDelegate {
         finished = true
         removeFromSuperview()
     }
+
+    @objc private func saveLink() { finish(.commit(address: stringValue, text: labelValue)) }
 
     @objc private func pressed(_ sender: NSButton) {
         if let action = Action(rawValue: sender.identifier?.rawValue ?? "") { finish(.action(action)) }

@@ -8,6 +8,21 @@ import NoteDocument
 enum NoteSearch {
     private static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
 
+    /// Non-overlapping literal matches in the editor's visible UTF-16 text, including across inline styles.
+    static func ranges(in text: String, query: String) -> [NSRange] {
+        guard !query.isEmpty else { return [] }
+        let source = text as NSString
+        var hits: [NSRange] = []
+        var start = 0
+        while start < source.length {
+            let hit = source.range(of: query, options: options, range: NSRange(location: start, length: source.length - start))
+            guard hit.location != NSNotFound, hit.length > 0 else { break }
+            hits.append(hit)
+            start = NSMaxRange(hit)
+        }
+        return hits
+    }
+
     /// The query's words. An empty list means "no search": show every note.
     static func terms(_ query: String) -> [String] {
         query.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -59,6 +74,14 @@ enum NoteSearch {
 
     /// How many characters of the line a snippet keeps before the match.
     private static let snippetLead = 16
+
+    /// A URL may match well after a long link label. Keep the matching token visible.
+    static func rowSnippet(for note: Note, query: String) -> String? {
+        guard let line = snippet(for: note, query: query) else { return nil }
+        guard let match = firstHit(in: line, terms: terms(query)),
+              line.distance(from: line.startIndex, to: match.lowerBound) > 12 else { return line }
+        return "…" + line[line.index(match.lowerBound, offsetBy: -6)...]
+    }
 
     private static func firstHit(in text: String, terms: [String]) -> Range<String.Index>? {
         terms.compactMap { text.range(of: $0, options: options) }.min { $0.lowerBound < $1.lowerBound }

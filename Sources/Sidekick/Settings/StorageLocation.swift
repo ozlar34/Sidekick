@@ -6,7 +6,7 @@ import Foundation
 /// rebuild for `~/Documents` access (TCC keys ad-hoc-signed binaries by
 /// cdhash, which changes on every `swift build`).
 enum StorageLocation {
-    static let appSupportSubdir = "Sidekick"
+    static let appSupportSubdir = Defaults.isPreview ? "Sidekick Preview" : (Defaults.isolated ? "Sidekick Debug" : "Sidekick")
     static let legacyDocumentsSubdir = "Documents/Sidekick"
 
     static var defaultNotesFolder: URL {
@@ -26,6 +26,7 @@ enum StorageLocation {
     /// path in UserDefaults so the app keeps working without data loss.
     /// No-op when the user has explicitly set a custom `notesFolder`.
     static func migrateDefaultLocationIfNeeded() {
+        guard !Defaults.isolated else { return }
         let configured = Defaults.store.string(forKey: Defaults.notesFolder) ?? ""
         guard configured.isEmpty else { return }
 

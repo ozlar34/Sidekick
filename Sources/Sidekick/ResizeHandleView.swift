@@ -51,17 +51,26 @@ final class ResizeNSView: NSView {
         ))
     }
 
+    private var hovering = false
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering else { return }
+        NSColor.secondaryLabelColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 18, width: 3, height: 36), xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
     override func cursorUpdate(with event: NSEvent) {
         NSCursor.resizeLeftRight.set()
     }
 
     override func mouseDown(with event: NSEvent) {
-        startX = event.locationInWindow.x
+        startX = NSEvent.mouseLocation.x
         startWidth = startWidthProvider?() ?? (window?.frame.width ?? 0)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let deltaX = startX - event.locationInWindow.x   // drag left → grow (left edge)
+        let deltaX = startX - NSEvent.mouseLocation.x   // drag left → grow (left edge)
         let newWidth = growsRight ? startWidth - deltaX : startWidth + deltaX
         onDrag(newWidth)
     }
