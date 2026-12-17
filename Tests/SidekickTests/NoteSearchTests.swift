@@ -75,4 +75,53 @@ final class NoteSearchTests: XCTestCase {
         XCTAssertEqual(NoteSearch.snippet(for: pill, query: "github"), "https://github.com/y")
         XCTAssertEqual(NoteSearch.snippet(for: pill, query: "gitlab"), "see https://gitlab.com/z", "a pill shows its address once")
     }
+
+    @MainActor
+    func testSearchUsesRenderedUTF16OffsetsAcrossBlocksAndStyledRuns() {
+        let content = NoteContent(markdown: "# Introduction\n\n---\n- [ ] 📝 https://a.example/one then **ca**fé\n")
+        let rendered = content.storage.string as NSString
+        XCTAssertEqual(NoteSearch.editorRange(in: content.document, query: "CAFE"), rendered.range(of: "café"))
+        XCTAssertEqual(NoteSearch.editorRange(in: content.document, query: "then introduction"), rendered.range(of: "Introduction"))
+        XCTAssertNil(NoteSearch.editorRange(in: content.document, query: "title-only"))
+        XCTAssertNil(NoteSearch.editorRange(in: content.document, query: "  "))
+    }
+
+    @MainActor
+    func testSearchMapsAddressToLabelOrPill() {
+        let content = NoteContent(markdown: "Read [**user** guide](https://a.example/help) today\nhttps://b.example/landing\n")
+        let rendered = content.storage.string as NSString
+        XCTAssertEqual(NoteSearch.editorRange(in: content.document, query: "help"), rendered.range(of: "user guide"))
+        XCTAssertEqual(NoteSearch.editorRange(in: content.document, query: "help today"), rendered.range(of: "today"))
+        XCTAssertEqual(NoteSearch.editorRange(in: content.document, query: "landing"), rendered.range(of: "\u{fffc}"))
+    }
+
+    @MainActor
+    func testActivatingDeepResultScrollsAndDoesNotReplaceAnyText() {
+        let markdown = String(repeating: "Another paragraph.\n", count: 60) + "The reference is marigold.\n"
+        let host = NewEditorHost(markdown: markdown, size: CGSize(width: 300, height: 200))
+        let tv = host.textView
+        tv.setSelectedRange(NSRange(location: 0, length: 7))
+        tv.revealSearchResult("marigold")
+        let hit = (host.string as NSString).range(of: "marigold")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: NSMaxRange(hit), length: 0))
+        XCTAssertGreaterThan(tv.visibleRect.minY, 0)
+        XCTAssertEqual(host.markdown, markdown)
+        host.type("!")
+        XCTAssertTrue(host.string.hasSuffix("marigold!.\n"))
+    }
+
+    @MainActor
+    func testTitleOnlyResultRestoresReadingPosition() {
+        let host = NewEditorHost(markdown: "", size: CGSize(width: 300, height: 200))
+        let tv = host.textView
+        let long = NoteContent(markdown: String(repeating: "A paragraph.\n", count: 60))
+        tv.attach(long)
+        tv.scrollRangeToVisible(NSRange(location: host.length - 1, length: 1))
+        let y = tv.visibleRect.minY
+        XCTAssertGreaterThan(y, 0)
+        tv.attach(NoteContent(markdown: "Short."))
+        tv.attach(long)
+        tv.revealSearchResult("title-only")
+        XCTAssertEqual(tv.visibleRect.minY, y, accuracy: 1)
+    }
 }

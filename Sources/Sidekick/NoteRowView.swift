@@ -6,6 +6,37 @@ import SwiftUI
 /// Pure-function formatters for note row title + preview. Extracted so
 /// formatting can be unit-tested without SwiftUI view instantiation.
 enum NoteRowFormatting {
+    struct CompactTitle {
+        let label: String
+        let keyword: String
+    }
+
+    /// Only abbreviate shared whole words. Sorted neighbours give the longest shared
+    /// prefix for each title without comparing every pair in a large folder.
+    static func compactTitles(in notes: [Note]) -> [String: CompactTitle] {
+        let titles = Set(notes.map(\.title)).sorted()
+        var sharedLengths: [String: Int] = [:]
+        for (a, b) in zip(titles, titles.dropFirst()) {
+            let prefix = a.commonPrefix(with: b)
+            guard prefix.count >= 12, let boundary = prefix.lastIndex(where: { $0.isWhitespace }) else { continue }
+            let shared = prefix.distance(from: prefix.startIndex, to: boundary) + 1
+            for title in [a, b] {
+                sharedLengths[title] = max(shared, sharedLengths[title] ?? 0)
+            }
+        }
+        var labels: [String: CompactTitle] = [:]
+        for (title, shared) in sharedLengths {
+            let first = title.prefix(while: { !$0.isWhitespace })
+            let suffix = title.dropFirst(shared).drop(while: { $0.isWhitespace || "-–—".contains($0) })
+            let word = suffix.prefix(while: { !$0.isWhitespace }).trimmingCharacters(in: .punctuationCharacters)
+            let label = "\(first)… \(word)"
+            if !word.isEmpty, label.count < title.count {
+                labels[title] = CompactTitle(label: label, keyword: word)
+            }
+        }
+        return labels
+    }
+
     /// The row's one-line preview: the first line of the note's text as the editor shows it (no markdown markers,
     /// a link by its label), skipping headings, dividers, code blocks and tables. Nil for a note without such a line.
     static func firstMeaningfulLine(for body: String) -> String? {
@@ -89,6 +120,9 @@ struct NoteRowView: View {
     @Binding var selectedID: UUID?
     /// While searching: the note's first line that matches, shown under the title.
     var snippet: String? = nil
+    var compactTitle: NoteRowFormatting.CompactTitle?
+    var searchTerms: [String] = []
+    var showFolder = false
     /// Shows why a move did not work.
     var report: (String) -> Void = { _ in }
 
@@ -99,7 +133,7 @@ struct NoteRowView: View {
     private static let highlightCornerRadius: CGFloat = 7
     private static let hoverOpacity: Double = 0.06
     private static let cardColor = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.13) : .white
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.10) : .white
     })
 
     private var isSelected: Bool { note.id == selectedID }
@@ -113,14 +147,46 @@ struct NoteRowView: View {
         note.modified.map { NoteRowFormatting.formattedModifiedTime($0) }
     }
 
+    private var title: String { note.title.isEmpty ? "Untitled" : note.title }
+    private var folder: String { note.folder ?? "Notes" }
+    private var fullLabel: String { searchTerms.isEmpty ? title : "\(title) · \(folder)" }
+
+    private var preview: Text {
+        let text = detail ?? "No additional text"
+        var styled = AttributedString(text)
+        for term in searchTerms {
+            if let range = styled.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
+                styled[range].inlinePresentationIntent = .stronglyEmphasized
+            }
+        }
+        let prefix = showFolder ? folder : time
+        let color = isSelected ? Color(nsColor: .textColor).opacity(0.96) : Color.primary.opacity(0.76)
+        return Text(prefix.map { $0 + "  " } ?? "").foregroundColor(.secondary)
+            + Text(styled).foregroundColor(color)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
-                Text(note.title.isEmpty ? "Untitled" : note.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Group {
+                    if let compactTitle {
+                        ViewThatFits(in: .horizontal) {
+                            Text(title).fixedSize()
+                            Text(compactTitle.label).fixedSize()
+                            if compactTitle.keyword.count < 4 {
+                                Text(title).truncationMode(.middle)
+                            } else {
+                                Text(compactTitle.keyword)
+                            }
+                        }
+                    } else {
+                        Text(title)
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityLabel(fullLabel)
                 if note.pinned {
                     Spacer(minLength: 0)
                     Image(systemName: "pin.fill")
@@ -131,8 +197,7 @@ struct NoteRowView: View {
             }
 
             // Two lines: the time, then the preview (or the search snippet), cut with "…".
-            (Text(time.map { $0 + "  " } ?? "").foregroundColor(.secondary)
-                + Text(detail ?? "No additional text").foregroundColor(Color(nsColor: .tertiaryLabelColor)))
+            preview
                 .font(.system(size: 11))
                 .lineLimit(2)
                 .truncationMode(.tail)
@@ -150,7 +215,7 @@ struct NoteRowView: View {
                 .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 1.5, y: 1)
         )
         .onHover { isHovered = $0 }
-        .help(note.title.isEmpty ? "Untitled" : note.title)
+        .help(fullLabel)
         .contextMenu {
             if note.pinned {
                 Button("Unpin") {

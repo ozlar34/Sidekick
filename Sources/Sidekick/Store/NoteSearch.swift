@@ -39,9 +39,9 @@ enum NoteSearch {
         guard !terms.isEmpty else { return nil }
         for visible in visibleLines(of: note) {
             let line: String, hit: String.Index
-            if let textHit = terms.compactMap({ visible.text.range(of: $0, options: options)?.lowerBound }).min() {
+            if let textHit = firstHit(in: visible.text, terms: terms) {
                 line = visible.text
-                hit = textHit
+                hit = textHit.lowerBound
             } else if let shown = visible.showingAddresses(matching: terms) {
                 line = shown.line
                 hit = shown.label
@@ -59,6 +59,51 @@ enum NoteSearch {
 
     /// How many characters of the line a snippet keeps before the match.
     private static let snippetLead = 16
+
+    private static func firstHit(in text: String, terms: [String]) -> Range<String.Index>? {
+        terms.compactMap { text.range(of: $0, options: options) }.min { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// Resolve against the live document on activation. Every block occupies one editor
+    /// paragraph, but a URL pill occupies just one UTF-16 unit, regardless of its address.
+    static func editorRange(in document: NoteDocument, query: String) -> NSRange? {
+        let terms = terms(query)
+        guard !terms.isEmpty else { return nil }
+        var start = 0
+        for block in document.blocks {
+            let text = block.runs.map(\.text).joined()
+            let hit = firstHit(in: text, terms: terms).map { NSRange($0, in: text) }
+            var source = 0
+            var rendered = start
+            var result: NSRange?
+            var matchedAddress: String?
+            for run in block.runs {
+                if let matchedAddress, run.link != matchedAddress || run.pill != nil { break }
+                let length = run.text.utf16.count
+                let width = run.pill == nil ? length : 1
+                if let hit {
+                    // A word can cross bold/italic boundaries or include part of a pill.
+                    let part = NSIntersectionRange(hit, NSRange(location: source, length: length))
+                    if part.length > 0 {
+                        let piece = run.pill == nil
+                            ? NSRange(location: rendered + part.location - source, length: part.length)
+                            : NSRange(location: rendered, length: 1)
+                        result = result.map { NSUnionRange($0, piece) } ?? piece
+                    }
+                } else if let address = run.link, run.pill == nil, firstHit(in: address, terms: terms) != nil {
+                    // The address is hidden. Highlight its visible label, including styled runs.
+                    matchedAddress = address
+                    let piece = NSRange(location: rendered, length: width)
+                    result = result.map { NSUnionRange($0, piece) } ?? piece
+                }
+                source += length
+                rendered += width
+            }
+            if let result, result.length > 0 { return result }
+            start = rendered + 1
+        }
+        return nil
+    }
 
     /// One block as the editor shows it.
     private struct VisibleLine {

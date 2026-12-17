@@ -13,6 +13,7 @@ final class NoteContent {
     var isEditable = true
     /// Selection to restore when the view comes back to this note.
     var savedSelection = NSRange(location: 0, length: 0)
+    var savedScrollOrigin: NSPoint = .zero
     /// Kind of the tail paragraph while it has no characters (it has nothing to carry a kind).
     var tailKind: BlockKind = .paragraph
     private var synced: [NoteBuffer.Paragraph] = []
@@ -64,6 +65,7 @@ final class NoteContent {
         NoteBuffer.restyle(storage, edited: NSRange(location: 0, length: storage.length))
         storage.endEditing()
         savedSelection = NSRange(location: 0, length: 0)
+        savedScrollOrigin = .zero
         undoManager.removeAllActions()
     }
 

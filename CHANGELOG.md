@@ -14,6 +14,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A new sidebar look: Pinned, each folder and Notes are sections with small headings, and each folder has a colour dot. A note shows two lines of its text, and the selected note is a raised card.
 - Under the note title, a line says when the note was last edited and which folder it is in. The title and toolbar area has the same white as the text.
 - "No Note Selected" has a New Note button, and "No Matches" has a Clear Search button. The tooltip of the + button shows Cmd+N.
+- When the panel appears, you can type into the open note straight away, without clicking it first.
+- A new note scrolls into view in the sidebar, and so does the selected note when you clear a search.
+- Opening a search result with Return or a click scrolls the note to the first match and puts the cursor after it.
+- If the panel's display goes away while the panel is open, the panel moves onto a screen you have.
+- The note previews in the sidebar are easier to read, and in search results the matching word is bold. When several results have the same title, each shows its folder.
+- At the narrowest panel width the sidebar header fits on one line, and the search field says "Search".
+- Notes whose titles start with the same long words show the word that tells them apart, such as "Winter… agenda". Point at one to read the full title.
+- An open, empty folder has a "New note here" button.
+- The "File changed on disk" notice explains both choices, and its buttons say "Keep My Edits" and "Reload from Disk".
 
 ## [1.6.0] - 2026-12-15
 

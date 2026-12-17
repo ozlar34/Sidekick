@@ -35,12 +35,13 @@ struct SidebarView: View {
     }
 
     /// Filters the sidebar to the notes that match (see NoteSearch). Return opens the first match.
-    private var searchField: some View {
+    private func searchField(compact: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            TextField("Search Notes", text: $panelState.searchQuery)
+            TextField(compact ? "Search" : "Search Notes", text: $panelState.searchQuery)
+                .accessibilityLabel("Search Notes")
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($searchFocused)
@@ -68,8 +69,7 @@ struct SidebarView: View {
 
     private func openFirstMatch() {
         guard let first = NoteSearch.results(store.notes, query: panelState.searchQuery).first else { return }
-        panelState.selectedNoteID = first.id
-        DispatchQueue.main.async { panelController?.focusEditor() }   // after the editor shows the note
+        panelController?.openSearchResult(first.id)
     }
 
     var body: some View {
@@ -79,50 +79,62 @@ struct SidebarView: View {
         }
     }
 
+    // The three buttons are grey, so the "Notes" label is the one thing that stands out here.
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: compact ? 0 : 12) {
+            if !compact {
+                Text("Notes")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            Spacer(minLength: 0)
+            SettingsButton()
+                .foregroundStyle(.secondary)
+            if compact { Spacer(minLength: 0) }
+            Button { panelState.newFolderRequest += 1 } label: {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("New Folder (⇧⌘N)")
+            .accessibilityLabel("New Folder")
+            if compact { Spacer(minLength: 0) }
+            Button(action: createNote) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("New Note (⌘N)")
+            .accessibilityLabel("New Note")
+            if compact { Spacer(minLength: 0) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
     private func content(panelWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
+        let width = PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth)
+        let compact = width < 150
+        return HStack(spacing: 0) {
             // ResizeHandleView is attached as .overlay(alignment: .leading) below
             ZStack {
                 SidebarSurface()
                 VStack(spacing: 0) {
-                    // The three buttons are grey, so the "Notes" label is the one thing that stands out here.
-                    HStack(spacing: 12) {
-                        Text("Notes")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        SettingsButton()
-                            .foregroundStyle(.secondary)
-                        Button { panelState.newFolderRequest += 1 } label: {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("New Folder (⇧⌘N)")
-                        .accessibilityLabel("New Folder")
-                        Button(action: createNote) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 14, weight: .medium))
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("New Note (⌘N)")
-                        .accessibilityLabel("New Note")
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    header(compact: compact)
 
-                    searchField
+                    searchField(compact: compact)
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
 
                     NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: $panelState.searchQuery,
-                                 newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder)
+                                 newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder,
+                                 openResult: { panelController?.openSearchResult($0) })
                 }
             }
             // No line at the edge: the grey sidebar against the white editor marks it.
-            .frame(width: PanelSizes.sidebarWidth(wanted: CGFloat(sidebarWidth), panelWidth: panelWidth))
+            .frame(width: width)
             .overlay(alignment: .trailing) {
                 sidebarDividerHandle(panelWidth: panelWidth)
             }

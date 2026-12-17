@@ -4,6 +4,18 @@ import XCTest
 /// The panel's size rules: a first launch leaves the editor more room than the sidebar, and no drag of either handle
 /// can leave the editor less than its minimum width.
 final class PanelSizesTests: XCTestCase {
+    func testPanelRecoveryAfterRemovingADisplay() {
+        let laptop = CGRect(x: 0, y: 0, width: 1470, height: 923)
+        let monitor = CGRect(x: 1470, y: 0, width: 2560, height: 1410)
+        let frame = PanelSizes.panelFrame(width: 480, in: monitor)
+        XCTAssertTrue(PanelSizes.fitsOnScreen(frame, visibleFrames: [laptop, monitor]))
+        XCTAssertFalse(PanelSizes.fitsOnScreen(frame, visibleFrames: [laptop]))
+        XCTAssertFalse(PanelSizes.fitsOnScreen(frame, visibleFrames: [monitor.insetBy(dx: 20, dy: 20)]))
+        let recovered = PanelSizes.panelFrame(width: frame.width, in: laptop)
+        XCTAssertTrue(PanelSizes.fitsOnScreen(recovered, visibleFrames: [laptop]))
+        XCTAssertEqual(laptop.maxX - recovered.maxX, 8)
+    }
+
 
     func test_firstLaunch_editorIsWiderThanTheSidebar() {
         let sidebar = PanelSizes.sidebarWidth(wanted: PanelSizes.defaultSidebarWidth, panelWidth: PanelSizes.defaultPanelWidth)

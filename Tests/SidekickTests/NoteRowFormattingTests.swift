@@ -2,6 +2,19 @@ import XCTest
 @testable import Sidekick
 
 final class NoteRowFormattingTests: XCTestCase {
+    func testLongTitlesKeepTheirDistinctWords() {
+        let titles = ["Winter planning workshop — venue shortlist", "Winter planning workshop — agenda",
+                      "Winter planning workshop — receipts and expenses", "Travel details", "Travel details"]
+        let notes = titles.map { Note(id: UUID(), filename: $0 + ".md", title: $0, body: "", pinned: false, order: 0) }
+        let labels = NoteRowFormatting.compactTitles(in: notes)
+        XCTAssertEqual(labels[titles[0]]?.label, "Winter… venue")
+        XCTAssertEqual(labels[titles[1]]?.label, "Winter… agenda")
+        XCTAssertEqual(labels[titles[2]]?.label, "Winter… receipts")
+        XCTAssertEqual(labels[titles[0]]?.keyword, "venue")
+        XCTAssertNil(labels["Travel details"])
+        XCTAssertEqual(notes.map(\.title), titles)
+    }
+
     // MARK: - formattedModifiedTime
 
     private func makeDate(_ iso: String) -> Date {

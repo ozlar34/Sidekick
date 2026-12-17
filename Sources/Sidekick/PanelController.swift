@@ -18,6 +18,7 @@ final class PanelController {
     var store: NoteStore?
     let panelState = PanelState()
     private var escMonitor: Any?
+    private var screenChanges: AnyCancellable?
     /// The delete that is still the newest undoable action: set by a delete, cleared by any text the user changes
     /// after it, so ⌘Z undoes whatever came last.
     private var newestDeleteID: UUID?
@@ -55,14 +56,19 @@ final class PanelController {
 
     // MARK: - Frame math
 
-    private func anchoredFrame() -> NSRect {
-        let mouseLoc = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouseLoc) }
-                   ?? NSScreen.main
-                   ?? NSScreen.screens[0]
+    private func anchoredFrame(on target: NSScreen? = nil) -> NSRect {
+        let screen = target ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+                   ?? NSScreen.main ?? NSScreen.screens[0]
 
         // visibleFrame already leaves out the menu bar and the Dock.
         return PanelSizes.panelFrame(width: panelWidth, in: screen.visibleFrame)
+    }
+
+    private func recoverPanelIfNeeded() {
+        guard let panel, panel.isVisible, !NSScreen.screens.isEmpty,
+              !PanelSizes.fitsOnScreen(panel.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame))
+        else { return }
+        panel.setFrame(anchoredFrame(on: panel.screen), display: true)
     }
 
     /// Pure helper extracted for unit testing (see OffScreenFrameTests).
@@ -186,6 +192,9 @@ final class PanelController {
         panel.orderFrontRegardless()
         panel.makeKey()
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            Self.editor(in: panel.contentView)?.focusIfPanelOwnsFocus()
+        }
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = slideDuration
@@ -222,6 +231,9 @@ final class PanelController {
     // MARK: - Dismiss handling (panel-scoped Escape only)
 
     private func installDismissHandlers() {
+        screenChanges = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.recoverPanelIfNeeded() }
         // Panel-scoped Escape — unchanged from prior installEscapeHandler().
         if escMonitor == nil {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
@@ -276,6 +288,21 @@ final class PanelController {
         panel?.makeFirstResponder(tv)
     }
 
+    func openSearchResult(_ id: UUID) {
+        let query = panelState.searchQuery
+        let switching = panelState.selectedNoteID != id
+        panelState.selectedNoteID = id
+        // Wait for SwiftUI to attach the new storage. Ignore an activation superseded by another search.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panelState.selectedNoteID == id, self.panelState.searchQuery == query,
+                  let tv = Self.editor(in: self.panel?.contentView),
+                  tv.content === self.store?.openNote(id)?.content else { return }
+            if !switching { tv.content.savedScrollOrigin = tv.visibleRect.origin }
+            self.panel?.makeFirstResponder(tv)
+            tv.revealSearchResult(query)
+        }
+    }
+
     private static func editor(in view: NSView?) -> NoteTextView? {
         guard let view else { return nil }
         if let tv = view as? NoteTextView { return tv }
@@ -283,6 +310,7 @@ final class PanelController {
     }
 
     private func removeDismissHandlers() {
+        screenChanges = nil
         if let m = escMonitor {
             NSEvent.removeMonitor(m)
             escMonitor = nil

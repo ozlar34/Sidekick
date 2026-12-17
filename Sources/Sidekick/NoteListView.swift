@@ -9,6 +9,7 @@ struct NoteListView: View {
     var newFolderRequest: Int = 0
     /// The folder being renamed; Escape clears it (`PanelController`).
     @Binding var renamingFolder: String?
+    let openResult: (UUID) -> Void
 
     @AppStorage(Defaults.collapsedFolders) private var collapsedFolders: String = ""
     @State private var dragged: SidebarItem?
@@ -20,9 +21,15 @@ struct NoteListView: View {
     private func notes(in folder: String?) -> [Note] { store.notes.filter { !$0.pinned && $0.folder == folder } }
 
     var body: some View {
-        Group {
+        ScrollViewReader { reader in
             if NoteSearch.terms(query).isEmpty {
                 allNotes
+                    .onChange(of: selectedID, initial: true) { _, id in
+                        guard let id else { return }
+                        // Wait for a newly inserted row or an opened folder. A nil anchor
+                        // scrolls only far enough to reveal a row outside the viewport.
+                        DispatchQueue.main.async { reader.scrollTo(id) }
+                    }
             } else {
                 searchResults
             }
@@ -45,8 +52,14 @@ struct NoteListView: View {
 
     private var searchResults: some View {
         let matches = NoteSearch.results(store.notes, query: query)
+        let grouped = Dictionary(grouping: matches, by: { $0.title.lowercased() })
+        let labels = NoteRowFormatting.compactTitles(in: matches)
+        let terms = NoteSearch.terms(query)
         return List {
-            ForEach(matches) { row($0, snippet: NoteSearch.snippet(for: $0, query: query)) }
+            ForEach(matches) { note in
+                row(note, compactTitle: labels[note.title], terms: terms,
+                    showFolder: (grouped[note.title.lowercased()]?.count ?? 0) > 1)
+            }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
@@ -69,7 +82,7 @@ struct NoteListView: View {
         List {
             if !pinnedNotes.isEmpty {
                 Section {
-                    ForEach(pinnedNotes) { draggableRow($0) }
+                    rows(pinnedNotes)
                 } header: {
                     heading("Pinned", .pinnedHeading)
                 }
@@ -77,15 +90,30 @@ struct NoteListView: View {
             ForEach(store.folders, id: \.self) { name in
                 folderRow(name)
                 if isOpen(name) {
-                    ForEach(notes(in: name)) { draggableRow($0) }
+                    let children = notes(in: name)
+                    if children.isEmpty && renamingFolder != name && !pinnedNotes.contains(where: { $0.folder == name }) {
+                        Button { createNote(in: name) } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Label("New note here", systemImage: "plus").fixedSize()
+                                Text("New note")
+                            }
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("New note in \(name)")
+                        .modifier(dropTarget(.folder(name)))
+                    }
+                    rows(children)
                 }
             }
             if pinnedNotes.isEmpty && store.folders.isEmpty {
-                ForEach(looseNotes) { draggableRow($0) }
+                rows(looseNotes)
             } else {
                 // The heading stays when no note is left here: it is where a note is dropped to leave its folder.
                 Section {
-                    ForEach(looseNotes) { draggableRow($0) }
+                    rows(looseNotes)
                 } header: {
                     heading("Notes", .notesHeading)
                 }
@@ -99,17 +127,27 @@ struct NoteListView: View {
     // One builder for every note row, so styling and tap behaviour cannot
     // diverge between pinned, folder, top-level and search rows.
     @ViewBuilder
-    private func row(_ note: Note, snippet: String? = nil) -> some View {
+    private func row(_ note: Note, compactTitle: NoteRowFormatting.CompactTitle?,
+                     terms: [String] = [], showFolder: Bool = false) -> some View {
         // The row draws its own selection and hover highlight.
-        NoteRowView(note: note, store: store, selectedID: $selectedID, snippet: snippet, report: { problem = $0 })
+        NoteRowView(note: note, store: store, selectedID: $selectedID,
+                    snippet: terms.isEmpty ? nil : NoteSearch.snippet(for: note, query: query),
+                    compactTitle: compactTitle, searchTerms: terms, showFolder: showFolder, report: { problem = $0 })
             .contentShape(Rectangle())
-            .onTapGesture { selectedID = note.id }
+            .onTapGesture {
+                if terms.isEmpty { selectedID = note.id }
+                else { openResult(note.id) }
+            }
     }
 
-    private func draggableRow(_ note: Note) -> some View {
-        row(note)
-            .onDrag { startDrag(.note(note.id)) }
-            .modifier(dropTarget(.note(note.id)))
+    private func rows(_ notes: [Note]) -> some View {
+        let labels = NoteRowFormatting.compactTitles(in: notes)
+        return ForEach(notes) { note in
+            row(note, compactTitle: labels[note.title])
+                .onDrag { startDrag(.note(note.id)) }
+                .modifier(dropTarget(.note(note.id)))
+                .id(note.id)
+        }
     }
 
     private func heading(_ title: String, _ target: SidebarRow) -> some View {
@@ -125,7 +163,7 @@ struct NoteListView: View {
         let folder = FolderRowView(
             name: name, count: notes(in: name).count, isOpen: isOpen(name), isRenaming: renamingFolder == name,
             toggle: { withAnimation(.easeInOut(duration: 0.15)) { setOpen(name, !isOpen(name)) } },
-            newNote: { run { selectedID = try await store.create(in: name).id } },
+            newNote: { createNote(in: name) },
             startRename: { renamingFolder = name },
             endRename: { endRename(name, $0) },
             delete: { run { try await store.deleteFolder(name) } })
@@ -162,6 +200,10 @@ struct NoteListView: View {
     }
 
     // MARK: - Folders
+
+    private func createNote(in name: String) {
+        run { selectedID = try await store.create(in: name).id }
+    }
 
     private func isOpen(_ name: String) -> Bool { !collapsedFolders.split(separator: "/").contains { $0 == name } }
 

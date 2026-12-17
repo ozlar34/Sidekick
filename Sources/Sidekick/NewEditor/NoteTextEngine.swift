@@ -28,6 +28,16 @@ enum NoteTextEngine {
         tv.layoutManager?.replaceTextStorage(storage)
     }
 
+    /// After switching from a short note the scroll view still has that note's
+    /// height until the new storage has laid out the saved viewport.
+    static func restoreScrollPosition(_ origin: NSPoint, in tv: NSTextView) {
+        if let container = tv.textContainer {
+            let viewport = NSRect(origin: origin, size: tv.visibleRect.size)
+            tv.layoutManager?.ensureLayout(forBoundingRect: viewport, in: container)
+        }
+        tv.scroll(origin)
+    }
+
     // MARK: Geometry (all rects in the text view's own coordinates)
 
     /// Rect of the insertion point for a caret at UTF-16 offset `location`.

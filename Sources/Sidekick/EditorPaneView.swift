@@ -181,15 +181,14 @@ struct EditorPaneView: View {
 
     // MARK: - Focus management
 
-    /// Pick the right starting field for the freshly-mounted note. Empty
-    /// notes (newly-created via ⌘N) get title focus so the user can type a
-    /// name immediately; otherwise let AppKit hand first-responder to the
-    /// NSTextView naturally — no SwiftUI focus needed.
+    /// The initial selection may arrive after the panel becomes key.
     private func seedFocusForCurrentNote() {
-        if TitleRules.isPlaceholder(note.title) && note.body.isEmpty {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 50_000_000)
+        DispatchQueue.main.async {
+            guard panelState.selectedNoteID == note.id else { return }
+            if TitleRules.isPlaceholder(note.title) && note.body.isEmpty {
                 titleController.focus()
+            } else {
+                editorController.textView?.focusIfPanelOwnsFocus()
             }
         }
     }
@@ -251,24 +250,29 @@ private struct ExternalChangeBannerContent: View {
     let reload: () -> Void
     let keepMine: () -> Void
 
+    @ViewBuilder private var actions: some View {
+        Button("Keep My Edits", action: keepMine).fixedSize()
+        Button("Reload from Disk", action: reload).fixedSize()
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(.orange)
-            Text("File changed on disk")
-                .font(.system(size: 13))
-            Text("— Reload discards your unsaved edits")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Keep mine", action: keepMine)
-            Button("Reload", action: reload)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("File changed on disk").font(.headline)
+            }
+            Text("Keeping your edits replaces the disk version. Reloading discards your unsaved edits.")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { actions }.fixedSize()
+                VStack(alignment: .leading, spacing: 6) { actions }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.yellow.opacity(0.12))
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 }
 

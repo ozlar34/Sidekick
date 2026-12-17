@@ -38,6 +38,26 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     var markdown: String { content.markdown }
     var document: NoteDocument { content.document }
 
+    /// A key panel can still be its own first responder. Leave any active field alone.
+    func focusIfPanelOwnsFocus() {
+        guard let window, window.isKeyWindow, window.firstResponder === window else { return }
+        window.makeFirstResponder(self)
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// The find indicator is transient and never makes the next keystroke replace the hit.
+    func revealSearchResult(_ query: String) {
+        guard let range = NoteSearch.editorRange(in: document, query: query),
+              NSMaxRange(range) <= content.storage.length else {
+            NoteTextEngine.restoreScrollPosition(content.savedScrollOrigin, in: self)
+            return
+        }
+        // Keep typing local to the passage, even if an old selection was saved elsewhere.
+        setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+        scrollRangeToVisible(range)
+        showFindIndicator(for: range)
+    }
+
     /// The undo history belongs to the note shown, never to the window.
     override var undoManager: UndoManager? { content.undoManager }
 
@@ -141,6 +161,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         completeTypedURLAtCaret()
         linkField?.dismiss()
         content.savedSelection = selectedRange()
+        content.savedScrollOrigin = visibleRect.origin
         armedTyping = nil
         content.storage.delegate = nil
         content = new

@@ -32,6 +32,11 @@ enum PanelSizes {
         max(minPanelWidth, min(maxPanelWidth, wanted))
     }
 
+    /// Spanning a gap between displays can leave the editor or sidebar unreachable.
+    static func fitsOnScreen(_ frame: CGRect, visibleFrames: [CGRect]) -> Bool {
+        visibleFrames.contains { $0.contains(frame) }
+    }
+
     /// The width the sidebar is shown with in a panel of `panelWidth`: the wanted width inside its own limits, and
     /// never so wide that the editor gets less than `minEditorWidth`.
     static func sidebarWidth(wanted: CGFloat, panelWidth: CGFloat) -> CGFloat {
