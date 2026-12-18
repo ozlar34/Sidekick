@@ -70,11 +70,11 @@ doctor)
   else ok "notes folder: $FOLDER"; fi
   ST=$(state)
   if [[ -z "$ST" ]]; then bad "/state does not answer"; exit 1; fi
-  echo "$ST" | field '"ok    state: notes=%d panelVisible=%s appIsActive=%s editorMounted=%s headless=%s" % (len(d["notes"]), d["panelVisible"], d["appIsActive"], d["editor"] is not None, d.get("headless"))'
-  if [[ "$(echo "$ST" | field 'd.get("headless")')" == True ]]; then
-    [[ "$(echo "$ST" | field 'd["appIsActive"]')" == False ]] && ok "headless: the app is not active" || bad "headless but the app is active: it took focus (cleanup, then launch again)"
+  print -r -- "$ST" | field '"ok    state: notes=%d panelVisible=%s appIsActive=%s editorMounted=%s headless=%s" % (len(d["notes"]), d["panelVisible"], d["appIsActive"], d["editor"] is not None, d.get("headless"))'
+  if [[ "$(print -r -- "$ST" | field 'd.get("headless")')" == True ]]; then
+    [[ "$(print -r -- "$ST" | field 'd["appIsActive"]')" == False ]] && ok "headless: the app is not active" || bad "headless but the app is active: it took focus (cleanup, then launch again)"
   fi
-  [[ "$(echo "$ST" | field 'len(d["notes"])')" == "$(md_count "$FOLDER")" ]] || bad "store note count differs from the .md files in $FOLDER"
+  [[ "$(print -r -- "$ST" | field 'len(d["notes"])')" == "$(md_count "$FOLDER")" ]] || bad "store note count differs from the .md files in $FOLDER"
   exit $RC ;;
 
 cleanup)

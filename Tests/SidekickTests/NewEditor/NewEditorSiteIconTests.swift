@@ -160,7 +160,9 @@ final class NewEditorSiteIconTests: XCTestCase {
             let tc = h.textView.textContainer!
             XCTAssertLessThanOrEqual(pill.width, NotePillCell.maxWidth + 0.5, markdown)
             XCTAssertLessThanOrEqual(pill.maxX, h.textView.textContainerOrigin.x + tc.size.width - tc.lineFragmentPadding + 0.5)
-            XCTAssertEqual(pill.height, 20, accuracy: 0.01)
+            // The hover target covers one line, including the body or list line spacing.
+            let line = try XCTUnwrap(h.textView.textStorage?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+            XCTAssertEqual(pill.height, line.maximumLineHeight, accuracy: 0.01)
         }
     }
 }

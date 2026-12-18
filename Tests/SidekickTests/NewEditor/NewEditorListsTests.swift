@@ -19,7 +19,7 @@ final class NewEditorListsTests: XCTestCase {
         XCTAssertEqual(h.textView.blockKinds, ["bullet", "numbered", "todo", "checked", "quote"])
         XCTAssertEqual(h.markdown, source)
         let shapes = NoteTextEngine.markers(in: h.textView).map(\.shape)
-        XCTAssertEqual(shapes, [.bullet, .number("1."), .checkbox(checked: false), .checkbox(checked: true)])
+        XCTAssertEqual(shapes, [.bullet, .number("1."), .checkbox(checked: false), .checkbox(checked: true), .quote])
         // Not caret positions: Right walks the 10 buffer characters and never rests anywhere else.
         h.select(0)
         var seen = [0]
@@ -28,7 +28,7 @@ final class NewEditorListsTests: XCTestCase {
     }
 
     func testDrawnMarkersPaintPixels() throws {
-        let h = NewEditorHost(markdown: "- a\n1. b\n- [ ] c\n- [x] d\n")
+        let h = NewEditorHost(markdown: "- a\n1. b\n- [ ] c\n- [x] d\n> quote\n")
         h.textView.display()
         let rep = try XCTUnwrap(h.textView.bitmapImageRepForCachingDisplay(in: h.textView.bounds))
         h.textView.cacheDisplay(in: h.textView.bounds, to: rep)
@@ -43,15 +43,15 @@ final class NewEditorListsTests: XCTestCase {
         }
     }
 
-    func testTodaysLookCheckedDimmedAndStruckQuoteIndentedItalicDimmed() {
+    func testCheckedItemsAreDimmedAndQuotesAreIndentedAndItalic() {
         let h = NewEditorHost(markdown: "- [ ] open\n- [x] done\n> quoted\nplain\n- item\n")
         let st = h.textView.textStorage!
         func attrs(_ word: String) -> [NSAttributedString.Key: Any] { st.attributes(at: range(of: word, in: h).location, effectiveRange: nil) }
         XCTAssertNil(attrs("open")[.strikethroughStyle])
-        XCTAssertEqual(attrs("open")[.foregroundColor] as? NSColor, .textColor)
-        XCTAssertEqual(attrs("done")[.strikethroughStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        XCTAssertEqual(attrs("open")[.foregroundColor] as? NSColor, NoteBuffer.color(for: .paragraph))
+        XCTAssertNil(attrs("done")[.strikethroughStyle])
         XCTAssertEqual(attrs("done")[.foregroundColor] as? NSColor, .secondaryLabelColor)
-        XCTAssertEqual(attrs("quoted")[.foregroundColor] as? NSColor, .secondaryLabelColor)
+        XCTAssertNotEqual(attrs("quoted")[.foregroundColor] as? NSColor, attrs("plain")[.foregroundColor] as? NSColor)
         let quoteFont = attrs("quoted")[.font] as! NSFont
         XCTAssertTrue(NSFontManager.shared.traits(of: quoteFont).contains(.italicFontMask))
         XCTAssertNil(attrs("plain")[.strikethroughStyle])
@@ -63,7 +63,7 @@ final class NewEditorListsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(openX, boxes[0].rect.maxX + 3, "text clear of the checkbox")
         let quoteX = NoteTextEngine.caretRect(in: h.textView, at: range(of: "quoted", in: h).location).minX
         let plainX = NoteTextEngine.caretRect(in: h.textView, at: range(of: "plain", in: h).location).minX
-        XCTAssertEqual(quoteX - plainX, 18, accuracy: 0.5)
+        XCTAssertEqual(quoteX - plainX, 36, accuracy: 0.5)
         let itemX = NoteTextEngine.caretRect(in: h.textView, at: range(of: "item", in: h).location).minX
         XCTAssertEqual(itemX - plainX, 18, accuracy: 0.5)
         for p in h.textView.textStorage!.string.components(separatedBy: "\n") where p == "open" {
@@ -305,7 +305,7 @@ final class NewEditorListsTests: XCTestCase {
         h.click(at: NSPoint(x: r1.midX, y: r1.midY))
         XCTAssertEqual(h.savedMarkdown, "# T\r\n- [x] a **b**\r\n- [X] c\r\n- [ ] d", "checking again restores the file's X")
         let strike = h.textView.textStorage!.attribute(.strikethroughStyle, at: range(of: "a", in: h).location + 0, effectiveRange: nil)
-        XCTAssertNotNil(strike, "the toggled item is drawn struck through at once")
+        XCTAssertNil(strike, "checking keeps the task readable")
     }
 
     func testClickToggleIsOneUndoStepAndKeepsTheCaret() {

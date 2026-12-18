@@ -79,7 +79,7 @@ enum NoteSearch {
     static func rowSnippet(for note: Note, query: String) -> String? {
         guard let line = snippet(for: note, query: query) else { return nil }
         guard let match = firstHit(in: line, terms: terms(query)),
-              line.distance(from: line.startIndex, to: match.lowerBound) > 12 else { return line }
+              line.distance(from: line.startIndex, to: match.lowerBound) > snippetLead + 1 else { return line }
         return "…" + line[line.index(match.lowerBound, offsetBy: -6)...]
     }
 

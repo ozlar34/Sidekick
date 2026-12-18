@@ -88,6 +88,7 @@ extension NoteTextView {
     }
 
     override func resignFirstResponder() -> Bool {
+        selectionBubble?.dismiss()
         completeTypedURLAtCaret()
         return super.resignFirstResponder()
     }

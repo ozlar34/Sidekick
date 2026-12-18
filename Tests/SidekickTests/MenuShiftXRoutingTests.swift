@@ -61,10 +61,9 @@ final class MenuShiftXRoutingTests: XCTestCase {
         }
     }
 
-    /// File: Command-Shift-N must not run New Note, which has the same letter and comes first.
     func testNewFolderAndNewNoteShortcuts() {
         XCTAssertEqual(picked("n", code: 45, shift: true), "New Folder")
-        XCTAssertEqual(picked("n", code: 45, shift: false), "New Note")
+        XCTAssertNil(picked("n", code: 45, shift: false))
         XCTAssertEqual(picked("t", code: 17, shift: false), "New Note")
         XCTAssertEqual(picked("r", code: 15, shift: false), "Reload Notes")
     }
@@ -75,6 +74,6 @@ final class MenuShiftXRoutingTests: XCTestCase {
         XCTAssertEqual(picked("g", code: 5, shift: false), "Find Next")
         XCTAssertEqual(picked("g", code: 5, shift: true), "Find Previous")
         XCTAssertEqual(picked("e", code: 14, shift: false), "Use Selection for Find")
-        XCTAssertNil(picked("f", code: 3, shift: true))
+        XCTAssertEqual(picked("f", code: 3, shift: true), "Show Formatting")
     }
 }

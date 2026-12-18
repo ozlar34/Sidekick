@@ -28,6 +28,7 @@ final class NoteStore: ObservableObject {
     /// The note deleted last, until it is brought back or another delete takes its place (see `undoDelete()`).
     @Published private(set) var lastDeleted: DeletedNote?
 
+    @Published private(set) var changingFolder = false
     private var folder: URL
     /// The folder the store is bound to.
     var notesFolderURL: URL { folder }
@@ -156,9 +157,28 @@ final class NoteStore: ObservableObject {
         return open
     }
 
+    /// Include pending edits without opening files or forcing a save just to preview a result.
+    var searchableNotes: [Note] {
+        var snapshot = notes
+        for open in openNotes.values where open.isDirty {
+            guard let index = snapshot.firstIndex(where: { $0.id == open.id }) else { continue }
+            snapshot[index].body = open.markdown
+            snapshot[index].title = open.title
+        }
+        return snapshot
+    }
+
     /// Writes every pending save now: note switch, panel dismiss, quit.
     func flushOpenNotes() async {
         for open in Array(openNotes.values) { await open.flush() }
+    }
+
+    /// A flush can leave edits in memory after a conflict or a failed write.
+    /// Include background notes and drafts, even if they have no row on disk.
+    func prepareToQuit() async -> [OpenNote] {
+        await flushOpenNotes()
+        await finishPendingOperations()
+        return openNotes.values.filter(\.isDirty).sorted { $0.title < $1.title }
     }
 
     /// Retries every note whose last save failed.
@@ -187,30 +207,43 @@ final class NoteStore: ObservableObject {
         return try await run.value.get()
     }
 
+    /// A note removed by another app no longer has a row to reopen for review.
+    func needsRecoveryCopy(_ open: OpenNote) -> Bool {
+        openNotes[open.id] === open && open.isDirty && open.id != draft.id && !notes.contains { $0.id == open.id }
+    }
+
     /// Keep a separate copy of the exact local draft. Leave the conflicting
     /// disk version alone. If typing continues during the save, keep the banner.
     func saveConflictCopy(_ open: OpenNote) async throws -> UUID? {
         try await serialized {
-            guard self.openNotes[open.id] === open, open.hasConflict,
-                  let original = self.notes.first(where: { $0.id == open.id }) else { return nil }
+            let missing = self.needsRecoveryCopy(open)
+            let original = self.notes.first(where: { $0.id == open.id })
+            guard self.openNotes[open.id] === open, missing || (open.hasConflict && original != nil) else { return nil }
             let text = open.markdown, title = open.title
-            let name = try await self.io.createNote(base: title + " copy", in: original.folder)
+            let name = try await self.io.createNote(base: title + " copy", in: original?.folder)
             _ = try await self.io.save(Data(text.utf8), filename: name, wantedBase: nil, baseline: Data())
             await self.applyDisk()
-            guard open.hasConflict, open.markdown == text, open.title == title else { return nil }
-            open.reload()
-            return self.notes.first(where: { $0.filename == name })?.id
+            guard let copy = self.notes.first(where: { $0.filename == name }),
+                  open.markdown == text, open.title == title else { return nil }
+            if missing {
+                self.openNotes[open.id] = nil
+                self.failedSaveIDs.remove(open.id)
+            } else {
+                guard open.hasConflict else { return nil }
+                open.reload()
+            }
+            return copy.id
         }
     }
 
     /// Makes an empty note, last in `subfolder` (nil: last at the top level).
-    func create(in subfolder: String? = nil) async throws -> Note {
-        try await serialized { try await self.createImpl(in: subfolder) }
+    func create(in subfolder: String? = nil, title: String = TitleRules.untitled) async throws -> Note {
+        try await serialized { try await self.createImpl(in: subfolder, title: title) }
     }
 
-    private func createImpl(in subfolder: String?) async throws -> Note {
+    private func createImpl(in subfolder: String?, title: String) async throws -> Note {
         // The name is claimed on disk (exclusive create), so no file made by another tool is replaced.
-        let filename = try await io.createNote(base: TitleRules.untitled, in: subfolder)
+        let filename = try await io.createNote(base: title, in: subfolder)
         let id = UUID()
         idsByName[filename] = id
         let stamp = await io.mtime(filename: filename)
@@ -278,6 +311,11 @@ final class NoteStore: ObservableObject {
     }
 
     func delete(_ id: UUID) async throws {
+        // Undo restores the file from the Trash, so include even the last debounced edit.
+        if let open = openNotes[id], open.isDirty {
+            await open.flush()
+            guard !open.isDirty else { throw NoteStoreError.conflict }
+        }
         try await serialized { try await self.deleteImpl(id) }
     }
 
@@ -537,24 +575,49 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    /// Repoint this NoteStore at a new folder URL without destroying
-    /// its identity. Used by "Choose Folder..." / "Create Folder" flows so
-    /// the running @ObservedObject bindings in the view hierarchy continue
-    /// to work. Also writes UserDefaults inside rebind so the two sources
-    /// of truth (UserDefaults[notesFolder], self.folder) cannot drift.
+    func finishPendingOperations() async { await queueTail?.value }
+
     func rebind(to newFolder: URL) async throws {
-        // 0. Pending saves belong to the old folder: write them there first. Each save is its own
-        //    queued operation, so they all run before the rebind below.
-        await flushOpenNotes()
-        try await serialized { try await self.rebindImpl(to: newFolder) }
+        try await changeFolder(to: newFolder, move: false)
     }
 
-    private func rebindImpl(to newFolder: URL) async throws {
-        guard !openNotes.values.contains(where: { $0.isDirty || $0.hasConflict }) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Resolve unsaved changes before switching folders."])
+    func moveLibrary(to newFolder: URL) async throws {
+        try await changeFolder(to: newFolder, move: true)
+    }
+
+    private func changeFolder(to newFolder: URL, move: Bool) async throws {
+        guard !changingFolder else { throw LibraryChangeError.busy }
+        changingFolder = true
+        defer { changingFolder = false }
+        await flushOpenNotes()
+        try await serialized {
+            try self.requireSavedNotes()
+            let source = self.io
+            var transfer: IOActor.Transfer?
+            if move {
+                guard self.migrationFailure == nil else { throw LibraryChangeError.migration }
+                transfer = try await source.copyLibrary(to: newFolder, expected: Set(self.notes.map(\.filename)))
+            } else {
+                try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
+            }
+            // Preflight before dropping the old library or persisting a new location.
+            let destination = transfer?.destination ?? newFolder
+            let next = IOActor(folder: destination, trash: self.trash)
+            let listing = try await next.scan()
+            if transfer != nil, Set(listing.entries.map(\.filename)) != Set(self.notes.map(\.filename)) {
+                throw LibraryChangeError.changed
+            }
+            try self.requireSavedNotes()
+            await self.rebindImpl(to: destination, io: next)
+            if let transfer { try await source.retireOriginals(transfer) }
         }
-        try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
-        _ = try FileManager.default.contentsOfDirectory(atPath: newFolder.path)
+    }
+
+    private func requireSavedNotes() throws {
+        if openNotes.values.contains(where: { $0.isDirty || $0.hasConflict }) { throw LibraryChangeError.unsaved }
+    }
+
+    private func rebindImpl(to newFolder: URL, io: IOActor) async {
         openNotes.removeAll()
         draft = Note(id: UUID(), filename: "Untitled.md", title: "Untitled", body: "", pinned: false, order: 0)
         idsByName = [:]
@@ -571,7 +634,7 @@ final class NoteStore: ObservableObject {
         //    IOActor.folder is `let`, so we reconstruct rather than mutate.
         self.folder = newFolder
         lastDeleted = nil  // its file would come back into the old folder
-        self.io = IOActor(folder: newFolder, trash: trash)
+        self.io = io
         self.watcher = FolderWatcher(url: newFolder)
 
         // 4. Persist the new path — inside the rebind — so there is only one source of truth
@@ -581,7 +644,10 @@ final class NoteStore: ObservableObject {
         // 5. Restart watcher + reload notes from the new folder.
         startWatcher()
         await ensureMigrated()
-        await reloadImpl(changedFiles: nil)
+        folderMissing = false
+        notes = []
+        folders = []
+        await applyDisk(changedFiles: nil, emptyIsReal: true)
     }
 
     /// Settings changed the notes folder: bind the running store to it now. An empty path means the
@@ -617,9 +683,11 @@ final class NoteStore: ObservableObject {
 
         var changedIDs = beforeIds.symmetricDifference(afterIds)
         for note in self.notes where beforeIds.contains(note.id) && files.contains(note.filename) {
-            // Echo-suppression: a body counts as externally changed only when disk diverges from what
-            // the app itself last authored.
-            if note.body != lastAuthoredBodyByID[note.id] { changedIDs.insert(note.id) }
+            // An open note compares the exact bytes with its own latest baseline.
+            // An outside edit followed by a revert may match the store's older authored text.
+            if openNotes[note.id] != nil || note.body != lastAuthoredBodyByID[note.id] {
+                changedIDs.insert(note.id)
+            }
         }
         return changedIDs
     }
@@ -638,9 +706,10 @@ final class NoteStore: ObservableObject {
             return
         }
         self.watcherTask?.cancel()
+        let events = watcher.events
         self.watcherTask = Task { [weak self] in
-            guard let self else { return }
-            for await event in self.watcher.events {
+            for await event in events {
+                guard let self, !Task.isCancelled else { break }
                 // The watcher names the files that changed; the store reconciles and tells those notes.
                 guard case .filesChanged(let files) = event else { continue }
                 await self.handleExternalChange(files: files)

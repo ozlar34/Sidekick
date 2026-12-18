@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import KeyboardShortcuts
 
 /// Dismissing the welcome window marks it as seen. The preview menu can reopen it.
 final class FirstRunWindowController: NSWindowController, NSWindowDelegate {
@@ -20,7 +19,6 @@ final class FirstRunWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
 
         let view = FirstRunView(
-            shortcut: KeyboardShortcuts.getShortcut(for: .togglePanel)?.description,
             sampleLibrary: Defaults.isPreview && folder.standardizedFileURL == StorageLocation.defaultNotesFolder.standardizedFileURL,
             onOpenSettings: { [weak self] in self?.dismiss(); openSettings() },
             onStart: { [weak self] in self?.dismiss(); startWriting() })

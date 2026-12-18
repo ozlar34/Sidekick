@@ -87,14 +87,65 @@ final class NewEditorCodeTablesTests: XCTestCase {
         guard boxes.count == 1 else { return }
         let origin = h.textView.textContainerOrigin
         let width = h.textView.textContainer!.size.width
-        XCTAssertLessThanOrEqual(boxes[0].minX, origin.x + 0.5)
-        XCTAssertGreaterThanOrEqual(boxes[0].maxX, origin.x + width - 0.5, "as wide as the text column, not as wide as the text")
+        let padding = h.textView.textContainer!.lineFragmentPadding
+        XCTAssertEqual(boxes[0].minX, origin.x + padding, accuracy: 0.5)
+        XCTAssertEqual(boxes[0].maxX, origin.x + width - padding, accuracy: 0.5, "as wide as the text column, not as wide as the text")
         XCTAssertGreaterThanOrEqual(boxes[0].height, 40, "covers both code lines")
         // The background is behind the code block only.
         let codeTop = NoteTextEngine.caretRect(in: h.textView, at: NSString(string: h.string).range(of: "let a").location).minY
         let textTop = NoteTextEngine.caretRect(in: h.textView, at: 0).minY
         XCTAssertGreaterThanOrEqual(boxes[0].minY, textTop + 10)
         XCTAssertLessThanOrEqual(boxes[0].minY, codeTop + 0.5)
+    }
+
+    func testCopyButtonCopiesOnlyItsCodeAndTracksEditsAndResizing() throws {
+        let line = String(repeating: "wide ", count: 16)
+        let h = NewEditorHost(markdown: "```sh\nfirst\n```\ntext\n```swift\n  a\n\n\(line)\n```",
+                              size: CGSize(width: 320, height: 600))
+        let view = h.textView
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        view.clipboard = board
+        h.select(0)
+        h.type("Z")
+        let before = h.markdown
+        for width in [320, 560] {
+            view.setFrameSize(NSSize(width: width, height: 600))
+            view.layoutSubtreeIfNeeded()
+            let buttons = view.subviews.compactMap { $0 as? CodeCopyButton }.sorted { $0.frame.minY < $1.frame.minY }
+            let boxes = NoteTextEngine.codeBackgrounds(in: view)
+            XCTAssertEqual(buttons.count, 2)
+            for (box, button) in zip(boxes, buttons) {
+                XCTAssertTrue(box.contains(button.frame))
+                XCTAssertEqual(box.maxX - button.frame.maxX, 4, accuracy: 0.5)
+            }
+            let last = try XCTUnwrap(buttons.last)
+            last.performClick(nil)
+            XCTAssertEqual(board.string(forType: .string), "  a\n\n\(line)")
+            XCTAssertEqual(last.toolTip, "Copied")
+            buttons.first?.performClick(nil)
+            XCTAssertEqual(board.string(forType: .string), "Zfirst")
+            XCTAssertEqual(h.location, 1)
+            XCTAssertEqual(h.markdown, before)
+        }
+        view.load(markdown: "No code here.")
+        XCTAssertFalse(view.subviews.contains { $0 is CodeCopyButton })
+    }
+
+    func testTableFillsTextColumnAndLeavesRoomForCellEdits() throws {
+        let h = NewEditorHost(markdown: "| Name | Time | Fare |\n|---|---|---|\n| Train | 9:00 | €2 |\n",
+                              size: CGSize(width: 300, height: 500))
+        let grid = try XCTUnwrap(NoteTextEngine.tableGrids(in: h.textView).first)
+        XCTAssertEqual(grid.rows.count, 2)
+        XCTAssertEqual(grid.rows.first?.minX, 20)
+        XCTAssertEqual(grid.rows.first?.maxX, 280)
+        XCTAssertEqual(font(h, at: 0).pointSize, 13)
+        XCTAssertEqual(font(h, at: (h.string as NSString).range(of: "Train").location).pointSize, 14)
+        let start = try XCTUnwrap(h.tableCellStarts().last)
+        h.select(start)
+        let x = h.caret.minX
+        h.type("Z")
+        XCTAssertEqual(NoteTextEngine.caretRect(in: h.textView, at: start).minX, x, accuracy: 0.5)
     }
 
     func testEnterInsideACodeBlockAddsACodeLine() {

@@ -1,7 +1,7 @@
 import SwiftUI
+import KeyboardShortcuts
 
 struct FirstRunView: View {
-    let shortcut: String?
     let sampleLibrary: Bool
     let onOpenSettings: () -> Void
     let onStart: () -> Void
@@ -24,25 +24,16 @@ struct FirstRunView: View {
                 .padding(.top, 6)
 
             HStack(spacing: 10) {
-                if let shortcut {
-                    HStack(spacing: 4) {
-                        ForEach(Array(shortcut.enumerated()), id: \.offset) { _, key in
-                            Text(String(key))
-                                .font(.system(size: 14, weight: .medium))
-                                .frame(minWidth: 24, minHeight: 25)
-                                .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(shortcut))
-                    Text("Show or hide from any app")
-                } else {
-                    Text(Defaults.isPreview ? "Click P in the menu bar to open Sidekick." : "Open Sidekick from the menu bar.")
-                }
+                Text("Show or hide from any app")
+                KeyboardShortcuts.Recorder(for: .togglePanel).fixedSize()
+                    .accessibilityLabel("Global shortcut")
             }
             .font(.callout)
-            .accessibilityElement(children: .combine)
-            .padding(.vertical, 26)
+            .padding(.top, 22)
+
+            Button("Discover Sidekick") { (NSApp.delegate as? AppDelegate)?.openGuide() }
+                .buttonStyle(.link)
+                .padding(.vertical, 16)
 
             Button(action: onStart) {
                 Text("Start writing").fontWeight(.medium).frame(width: 236)

@@ -66,19 +66,19 @@ Harness endpoints (JSON; full list at the top of `Sources/Sidekick/Debug/DebugHa
 | `/key`, `/type` with `"to": "focused"` | to the field that has the caret (title or search after `/focus`) instead of the editor |
 | `/key`, `/type` with `"window": "settings"` or `"welcome"` | to that window's first responder (welcome: `{"key": "return"}` presses Start writing) |
 | `POST /menu {"path": ["Note", "Pin"]}` | chooses a main-menu item; refuses a disabled one |
-| `POST /click {"x","y","count","mods","drag_to"}` | real mouse click in the editor; returns the new `selection` |
+| `POST /click {"x","y","count","mods","drag_to"}` | editor click, or `"space":"window","button":"middle"` on a sidebar row. Use `"window":"delete","space":"window"` for its popover buttons |
 | `POST /select {"location","length"}` | set the selection directly (setup only, not a user path) |
 | `POST /set {"text"}` | replace the body with markdown (setup only) |
 | `POST /search {"query"}` | set the sidebar search text |
 | `POST /focus {"target":"title"}` or `{"target":"search"}` | caret into the title field, or the search field (as Find > Search Notes) |
-| `POST /delete` | Note > Delete on the selected note |
-| `POST /settings` | open Settings, returns its `windowNumber` |
+| `POST /delete` | Requests confirmation for the selected note. Check `pendingDeleteID` in `/state` |
+| `POST /settings` | open Settings inside the panel and return the panel’s `windowNumber` |
 | `POST /appearance {"mode"}` | `light`, `dark` or `system`, for this app only |
-| `POST /screenshot {"path","region","window"}` | PNG of the panel (or `window`: `settings`, `welcome`); `path` must be absolute; returns `inkFraction` (0 = nothing painted) |
+| `POST /screenshot {"path","region","window"}` | PNG of the panel (`region`: `confirmation` includes the delete popover and row, or `window`: `delete`, `settings`, `guide`, `welcome`); `path` must be absolute; returns `inkFraction` (0 = nothing painted) |
 
 Click a character: `g = {i["index"]: i for i in sk.glyphs()["glyphs"] if "fragment" in i}`, then `sk.click(g[21]["x"] + 1.5, g[21]["fragment"]["y"] + g[21]["fragment"]["h"] / 2)`. `sk.py sweep "<title>"` clicks every glyph of a note and reports caret mismatches.
 
-Other windows: `/screenshot` with `"window": "settings"` or `"welcome"` (headless they draw as inactive windows: grey title-bar buttons). The panel against the screen edge needs `--foreground`: `screencapture -x -R x,y,w,h out.png` (top-left origin; `windowFrame` is bottom-left origin); headless the screen shows the desktop there.
+Use `/screenshot` with `"window": "settings"` for the panel while `showingSettings` is true. The separate `"welcome"` window draws with inactive title-bar buttons headless. The panel against the screen edge needs `--foreground`: `screencapture -x -R x,y,w,h out.png` (top-left origin; `windowFrame` is bottom-left origin); headless the screen shows the desktop there.
 
 Drive rules:
 - `/key` and `/type` go to the note editor unless `to`/`window` says otherwise. Never use System Events keystrokes, `cliclick` or posted `CGEvent`s in a headless run: they go to whatever app Oguz has in front. They are for `--foreground` runs only, after asking him, and after checking the debug pid is frontmost.
@@ -112,8 +112,8 @@ Stops the pid that `launch` recorded (only if it still runs the scratch bundle; 
 
 - Fixture titles change with a local-only file: with `Scripts/debug-harness/fixtures/.index.json` present (gitignored), the app's one-time migration renames the copies to their titles (`Heading one.md`); without it they keep `heading-one.md`. `skv.note()` accepts both. The links fixture gets a long title from its first line: select it with `[n for n in sk.state()["notes"] if n["bodyLength"] == 262][0]`.
 - Fixture notes: "Above the rule" (dividers and italics), "Above the rule 2" (dividers), "Heading one" (heading, italic, code, link, checklist), "Plain paragraph first" (bullets, checklist, numbers, quote), the links note.
-- Search results are not in `/state`. Prove search with a screenshot of the sidebar plus `selectedNoteID`.
-- The welcome window ("Welcome to Sidekick") shows on launch when the debug preferences have none of `firstRunSeen`, `panelWidth`, `lastSelectedNoteFilename`. To force it: `defaults delete com.oguzoral.SidekickDebug firstRunSeen` (same for the other two keys), then `launch`. This also re-runs the one-time file migration, on the copy.
+- For All notes search, compare `search.resultID` with `selectedNoteID` in `/state`. Capture the results list and preview together. Use `/click` with `"moveOnly":true` for pointer movement within the debug window.
+- The welcome card (or a welcome window with existing notes) shows on launch when the debug preferences have none of `firstRunSeen`, `panelWidth`, `lastSelectedNoteFilename`. To force it: `defaults delete com.oguzoral.SidekickDebug firstRunSeen` (same for the other two keys), then `launch`. This also re-runs the one-time file migration, on the copy.
 - Do not change **Notes Folder** in the debug copy's Settings: that key lives in a suite shared with the installed app (`com.oguzoral.Sidekick.shared`) and would move the real app's folder. Do not toggle launch at login there either.
 - The debug copy registers a global hotkey too, possibly the same one as the installed app. Use `/summon`, not the hotkey.
 - Redo is `sk.call("POST", "/key", {"chars": "Z", "mods": ["cmd", "shift"]})`, with a capital `Z`. `skv.key("z", "cmd", "shift")` matches Undo (⌘Z) in the menu, so it undoes a second time and looks like a redo that deletes text.

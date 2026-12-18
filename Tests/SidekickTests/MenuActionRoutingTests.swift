@@ -23,6 +23,12 @@ final class MenuActionRoutingTests: XCTestCase {
         let store = try NoteStore(folder: tmp.url)
         let delegate = AppDelegate(store: store)
         let before = store.notes.count
+        let state = delegate.panelController.panelState
+        state.searchVisible = true
+        state.searchScope = .all
+        state.searchFocused = true
+        state.searchQuery = "old note"
+        state.showingLibrary = true
 
         delegate.newNote(nil)
         await waitForAsync()
@@ -34,6 +40,10 @@ final class MenuActionRoutingTests: XCTestCase {
         XCTAssertEqual(delegate.panelController.panelState.selectedNoteID,
                        store.notes.last?.id,
                        "Newly-created note is the latest entry in store.notes; selection points to it")
+        XCTAssertFalse(state.showingLibrary)
+        XCTAssertFalse(state.searchVisible)
+        XCTAssertFalse(state.searchFocused)
+        XCTAssertTrue(state.searchQuery.isEmpty)
         _ = tmp  // retain TempFolder
     }
 
@@ -80,9 +90,14 @@ final class MenuActionRoutingTests: XCTestCase {
 
     // MARK: - MENU-04: deleteNote
 
-    func test_deleteNote_routesToStoreAndReassignsSelection() async throws {
+    func test_deleteNote_requiresConfirmationAndReassignsSelection() async throws {
         let tmp = TempFolder()
-        let store = try NoteStore(folder: tmp.url)
+        let trash = TempFolder()
+        let store = try NoteStore(folder: tmp.url, startWatcherImmediately: false, trash: { url in
+            let destination = trash.url.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: destination)
+            return destination
+        }, persistFolder: { _ in })
         let n1 = try await store.create()
         let n2 = try await store.create()
         let delegate = AppDelegate(store: store)
@@ -91,7 +106,18 @@ final class MenuActionRoutingTests: XCTestCase {
         XCTAssertEqual(countBefore, 2, "Precondition: 2 notes created")
 
         delegate.deleteNote(nil)
-        await waitForAsync()
+        let state = delegate.panelController.panelState
+        XCTAssertEqual(state.pendingDeleteID, n1.id)
+        XCTAssertEqual(store.notes.count, countBefore)
+        state.pendingDeleteID = nil
+        await state.confirmDelete(n1.id, store: store)
+        XCTAssertEqual(store.notes.count, countBefore, "A cancelled request cannot be confirmed later")
+
+        delegate.deleteNote(nil)
+        await state.confirmDelete(n2.id, store: store)
+        XCTAssertEqual(store.notes.count, countBefore, "Only the displayed note may be deleted")
+        await state.confirmDelete(n1.id, store: store)
+        XCTAssertNil(state.pendingDeleteID)
 
         XCTAssertEqual(store.notes.count, countBefore - 1,
                        "MENU-04: deleteNote calls store.delete(id:) — count drops by 1")

@@ -11,6 +11,32 @@ final class NewEditorTests: XCTestCase {
 
     // MARK: open, show, type, save
 
+    func testWritingPromptIsOnlyVisualAndFollowsUndo() {
+        let h = NewEditorHost(markdown: "")
+        XCTAssertTrue(h.textView.showsWritingPrompt)
+        XCTAssertEqual(h.string, "")
+        XCTAssertEqual(h.markdown, "")
+        XCTAssertFalse(h.textView.undoManager!.canUndo)
+        h.type("A")
+        XCTAssertFalse(h.textView.showsWritingPrompt)
+        XCTAssertEqual(h.savedMarkdown, "A\n")
+        h.undo()
+        XCTAssertTrue(h.textView.showsWritingPrompt)
+        XCTAssertEqual(h.markdown, "")
+    }
+
+    func testWritingPromptStaysClearOfListMarkersAndReadOnlyFiles() {
+        let h = NewEditorHost(markdown: "")
+        h.textView.changeTailKind(.checklist(checked: false))
+        XCTAssertFalse(h.textView.showsWritingPrompt)
+        h.textView.changeTailKind(.paragraph)
+        XCTAssertTrue(h.textView.showsWritingPrompt)
+        let unreadable = NoteContent()
+        unreadable.isEditable = false
+        h.textView.attach(unreadable)
+        XCTAssertFalse(h.textView.showsWritingPrompt)
+    }
+
     func testOpenShowsNoMarkersAndKindsAsAttributes() {
         let h = NewEditorHost(markdown: "# Title\n\nHello **bold** world\n## Sub\n")
         XCTAssertEqual(h.string, "Title\n\nHello bold world\nSub\n")

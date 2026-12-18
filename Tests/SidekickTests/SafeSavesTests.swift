@@ -56,6 +56,50 @@ final class SafeSavesTests: XCTestCase {
         XCTAssertEqual(h.string, "mine alpha\n", "my text is still in the editor")
     }
 
+    func testQuitSavesOtherNotesButReportsAConflictUntilResolved() async throws {
+        let (env, notes) = try await makeEnv(["alpha\n", "beta\n"])
+        let a = env.open(notes[0]), b = env.open(notes[1])
+        let h = host(a)
+        h.type("mine ")
+        h.textView.attach(b.content)
+        h.select(0)
+        h.type("other ")
+        let theirs = Data("theirs\n".utf8)
+        try theirs.write(to: env.url(notes[0]))
+
+        let pending = await env.store.prepareToQuit()
+        XCTAssertEqual(pending.map(\.id), [a.id])
+        XCTAssertTrue(a.hasConflict)
+        XCTAssertEqual(a.markdown, "mine alpha\n")
+        XCTAssertEqual(try env.bytes(notes[0]), theirs)
+        XCTAssertEqual(try env.bytes(notes[1]), Data("other beta\n".utf8))
+
+        a.reload()
+        let remaining = await env.store.prepareToQuit()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testQuitCanRecoverEditsAfterAnotherAppMovesTheFile() async throws {
+        let (env, notes) = try await makeEnv(["alpha\n", "beta\n"])
+        let a = env.open(notes[0])
+        let h = host(a)
+        h.type("mine ")
+        let moved = env.folder.url.appendingPathComponent("Moved.md")
+        try FileManager.default.moveItem(at: env.url(notes[0]), to: moved)
+        await env.store.reload()
+        let pending = await env.store.prepareToQuit()
+        XCTAssertEqual(pending.map(\.id), [a.id])
+        XCTAssertTrue(env.store.needsRecoveryCopy(a))
+        let copyID = try await env.store.saveConflictCopy(a)
+        let copy = try XCTUnwrap(env.store.notes.first { $0.id == copyID })
+        XCTAssertEqual(try env.bytes(copy), Data("mine alpha\n".utf8))
+        XCTAssertEqual(try Data(contentsOf: moved), Data("alpha\n".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: env.url(notes[0]).path))
+        XCTAssertTrue(env.store.failedSaveIDs.isEmpty)
+        let remaining = await env.store.prepareToQuit()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
     func testKeepMineWritesMyTextOverTheExternalChange() async throws {
         let (env, notes) = try await makeEnv(["alpha\n"])
         let a = env.open(notes[0])
@@ -214,7 +258,8 @@ final class SafeSavesTests: XCTestCase {
         h.textView.attach(b.content)                    // note switch: A is no longer shown
         let folderPath = env.folder.url.path
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folderPath)
-        await env.store.flushOpenNotes()
+        let pending = await env.store.prepareToQuit()
+        XCTAssertEqual(pending.map(\.id), [a.id])
         XCTAssertTrue(env.store.failedSaveIDs.contains(notes[0].id))
         XCTAssertTrue(a.isDirty)
 
@@ -295,8 +340,8 @@ final class SafeSavesTests: XCTestCase {
         XCTAssertEqual(env.store.notes.first { $0.id == notes[1].id }?.body, "beta\n")
     }
 
-    /// Reload Notes (⌘R) is the manual path for a change the watcher did not report (an in-place write raises no
-    /// folder event). An open note must follow it the same way: reload when clean, banner when it has unsaved edits.
+    /// Reload Notes (⌘R) is the manual fallback. An open note must follow it the same way:
+    /// reload when clean, banner when it has unsaved edits.
     func testReloadNotesReachesOpenNotes() async throws {
         let (env, notes) = try await makeEnv(["alpha\n", "beta\n"])
         let a = env.open(notes[0]), b = env.open(notes[1])
@@ -314,6 +359,56 @@ final class SafeSavesTests: XCTestCase {
     }
 
     // MARK: 5. End to end with the real watcher
+
+    func testExternalRevertBackToAuthoredTextReachesOpenNote() async throws {
+        let (env, notes) = try await makeEnv(["alpha\n"])
+        let note = notes[0]
+        let h = host(env.open(note))
+        for text in ["bravo\n", "alpha\n"] {
+            try Data(text.utf8).write(to: env.url(note))
+            await env.store.handleExternalChange(files: [note.filename])
+            XCTAssertEqual(h.string, text)
+        }
+    }
+
+    func testWatcherSeesInPlaceChangesBeforeAndAfterAtomicReplacement() async throws {
+        let folder = TempFolder()
+        let project = folder.url.appendingPathComponent("My notes")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+        let file = project.appendingPathComponent("Plan.md")
+        let sibling = folder.url.appendingPathComponent("Closed.md")
+        for url in [file, sibling] { try Data("alpha\n".utf8).write(to: url) }
+        let store = try NoteStore(folder: folder.url, persistFolder: { _ in })
+        await store.reload()
+        let note = try XCTUnwrap(store.notes.first { $0.filename == "My notes/Plan.md" })
+        let open = try XCTUnwrap(store.openNote(note.id, scheduler: ManualScheduler()))
+        let h = host(open)
+        func awaitChange(_ ready: () -> Bool, line: UInt = #line) async throws {
+            let deadline = Date().addingTimeInterval(5)
+            while !ready(), Date() < deadline { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(ready(), "Timed out waiting for the watcher", line: line)
+        }
+        func writeInPlace(_ text: String, to url: URL, append: Bool = false) throws {
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            if append { try handle.seekToEnd() }
+            try handle.write(contentsOf: Data(text.utf8))
+        }
+        // A pre-existing file at the top level, outside the active note.
+        try writeInPlace("bravo\n", to: sibling)
+        try await awaitChange { store.notes.contains { $0.filename == "Closed.md" && $0.body == "bravo\n" } }
+        try writeInPlace("extra\n", to: file, append: true)
+        try await awaitChange { h.string == "alpha\nextra\n" }
+        try Data("delta\n".utf8).write(to: file, options: .atomic)
+        try await awaitChange { h.string == "delta\n" }
+        try writeInPlace("echo!\n", to: file)
+        try await awaitChange { h.string == "echo!\n" }
+        h.type("mine ")
+        try writeInPlace("other\n", to: file)
+        try await awaitChange { open.hasConflict }
+        XCTAssertEqual(h.string, "mine echo!\n")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "other\n")
+    }
 
     /// The real FolderWatcher feeds the store: an outside write is reported per file and reaches the
     /// open note. Waits on a condition with a generous timeout, never a fixed sleep.

@@ -19,11 +19,26 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
     /// did. Set by PanelController.
     var undoDeleteIfPending: (() -> Bool)?
 
-    /// Handle panel-local search keys even when a text field would consume them as editing commands.
-    var handleSearchKey: ((NSEvent) -> Bool)?
+    /// Handle panel-local keys even when a text field would consume them as editing commands.
+    var handlePanelKey: ((NSEvent) -> Bool)?
+    var handleCommandKey: ((NSEvent) -> Bool)?
+    var dismissEditorControls: (() -> Void)?
+    var leaveKeyboardBrowse: (() -> Void)?
+    var cancelDelete: (() -> Void)?
+    var middleClickNote: ((NSPoint) -> Bool)?
+    var hoverResult: ((NSPoint) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, handleSearchKey?(event) == true { return }
+        if event.type == .mouseMoved { hoverResult?(event.locationInWindow) }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            leaveKeyboardBrowse?()
+        }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .scrollWheel {
+            cancelDelete?()
+        }
+        if event.type == .otherMouseDown, event.buttonNumber == 2,
+           middleClickNote?(event.locationInWindow) == true { return }
+        if event.type == .keyDown, handlePanelKey?(event) == true { return }
         super.sendEvent(event)
     }
 
@@ -33,6 +48,7 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
     /// Undo/Redo/Cut/Copy/Paste/Quit route to our first responder (the
     /// NSTextView inside SwiftUI TextEditor).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), handleCommandKey?(event) == true { return true }
         // ⌘Z right after a delete undoes the delete, when nothing was typed since.
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers == "z", undoDeleteIfPending?() == true {
@@ -65,6 +81,8 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
     /// replacementRange (handled separately on the textView side).
     override func resignKey() {
         super.resignKey()
+        dismissEditorControls?()
+        cancelDelete?()
         (firstResponder as? NSTextView)?.inputContext?.discardMarkedText()
     }
 
@@ -75,6 +93,7 @@ final class SidekickPanel: NSPanel, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        setAccessibilityLabel("Sidekick")
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

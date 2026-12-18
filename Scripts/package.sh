@@ -20,7 +20,10 @@ APP="dist/Sidekick.app"
 ZIP="dist/Sidekick-$VERSION.zip"
 
 Scripts/make-app.sh "$APP" --universal --version "$VERSION"
-codesign --verify --deep "$APP"
+codesign --verify --deep --strict "$APP"
+for arch in arm64 x86_64; do
+    lipo "$APP/Contents/MacOS/Sidekick" -verify_arch "$arch"
+done
 
 # ditto keeps the code signature intact inside the zip.
 rm -f "$ZIP"

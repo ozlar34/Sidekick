@@ -1,7 +1,6 @@
 import Foundation
 
-/// The rule for the one-time welcome window: it shows to a person who has never used this install, and never again
-/// once it was dismissed.
+/// The inline welcome and the existing-library welcome share one first-launch flag.
 enum FirstRun {
     static let seenKey = "firstRunSeen"
 

@@ -17,7 +17,7 @@ APP=$S/SidekickDebug.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$REPO/.build/debug/Sidekick" "$APP/Contents/MacOS/Sidekick"
 cp -R "$REPO"/.build/debug/*.bundle "$APP/Contents/Resources/" 2>/dev/null || true
-cp "$REPO/Resources/AppIcon.icns" "$APP/Contents/Resources/"
+cp "$REPO/Resources/"{DashSearch.png,AppIcon.icns,StatusBarIconTemplate.png,StatusBarIconTemplate@2x.png} "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -2,6 +2,48 @@ import XCTest
 @testable import Sidekick
 
 final class NoteRowFormattingTests: XCTestCase {
+    func testUnsortedIsSeparateFromARealFolderNamedUnsorted() {
+        XCTAssertEqual(NoteRowFormatting.location(nil), "Unsorted")
+        XCTAssertEqual(NoteRowFormatting.location("Unsorted"), "Unsorted (folder)")
+        XCTAssertEqual(NoteRowFormatting.location("unsorted"), "unsorted (folder)")
+        XCTAssertEqual(NoteRowFormatting.location("Inbox"), "Inbox")
+        XCTAssertEqual(NoteRowFormatting.location("Studio"), "Studio")
+    }
+
+    func testDatedSeriesKeepsTheSubjectAndDay() {
+        let titles = ["Weekly design review – December 17", "Weekly design review – December 10"]
+        let notes = titles.map { Note(id: UUID(), filename: $0 + ".md", title: $0, body: "", pinned: false, order: 0) }
+        let labels = NoteRowFormatting.compactTitles(in: notes)
+        XCTAssertEqual(labels[titles[0]]?.datedLabel, "Weekly review · 17")
+        XCTAssertEqual(labels[titles[1]]?.datedLabel, "Weekly review · 10")
+        XCTAssertEqual(labels[titles[1]]?.label, "Weekly… 10")
+    }
+
+    func testBrowsingShowsOnlyLastEditEvenForPinnedChecklistsAndEmptyNotes() {
+        let now = makeDate("2026-04-30T15:00:00Z")
+        var note = Note(id: UUID(), filename: "Studio/Plan.md", title: "Plan", body: "- [ ] Call Nina",
+                        pinned: true, order: 0, modified: now)
+        func label(at day: Date) -> String? {
+            NoteRowFormatting.subtitle(for: note, searching: false, snippet: nil, now: day)
+        }
+        XCTAssertEqual(label(at: now), NoteRowFormatting.formattedModifiedTime(now, now: now))
+        XCTAssertEqual(label(at: now.addingTimeInterval(86400)), "Yesterday")
+        note.pinned = false
+        note.body = ""
+        XCTAssertEqual(label(at: now.addingTimeInterval(86400)), "Yesterday")
+        note.modified = nil
+        XCTAssertNil(label(at: now))
+    }
+
+    func testSearchStillShowsTheMatchOrPreviewForTitleOnlyHits() {
+        let now = Date()
+        let note = Note(id: UUID(), filename: "Trip.md", title: "Trip", body: "Barcelona\nBook a table",
+                        pinned: false, order: 0, modified: now)
+        let snippet = NoteSearch.rowSnippet(for: note, query: "table")
+        XCTAssertEqual(NoteRowFormatting.subtitle(for: note, searching: true, snippet: snippet, now: now), "Book a table")
+        XCTAssertEqual(NoteRowFormatting.subtitle(for: note, searching: true, snippet: nil, now: now), "Barcelona")
+    }
+
     func testLongTitlesKeepTheirDistinctWords() {
         let titles = ["Winter planning workshop — venue shortlist", "Winter planning workshop — agenda",
                       "Winter planning workshop — receipts and expenses", "Travel details", "Travel details"]

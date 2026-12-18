@@ -5,24 +5,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.0-rc.1] - 2026-12-18
+
 ### Added
+- Press ⌥⌘T in a note to focus the toolbar. Arrow keys move the outline and show each tool’s name and shortcut. Press Return to use a tool or Escape to keep writing.
+- Navigate Settings and the Aa menu with Tab or the arrow keys. A blue outline follows the highlighted control. Press ⇧⌘F in a note to open Aa and Escape to close it without changing your selection.
+- Press ⌥⌘S to browse notes. The blue highlight follows the arrow keys while the color stripe stays on the open note. Return opens the highlighted note and Escape takes you back to your text.
+- Copy a code block with one click. The button briefly shows a checkmark, and the copied text keeps indentation and line breaks.
+- When All notes finds no matches, create a note in Unsorted using the search text as its title, or clear the search to see all notes again.
+- Start writing on first launch, change the global shortcut in the welcome card, or open Discover Sidekick. Reopen the guide from Help or by right-clicking the menu bar icon.
+- Checklists show a progress ring and count for each section. Completed tasks get a green check and dimmed text. Any strikethrough you apply stays intact.
+- Select text to format it in a floating toolbar. Click … for more styles or press Escape to dismiss it without losing the selection.
+- Middle-click a note in the sidebar to request deletion. A confirmation appears beside the note before it moves to the Trash, including when you use either menu.
 - Folders. A folder in the sidebar is a real folder in your notes folder, one level deep: folders you already have there show up, and Shift+Cmd+N makes a new one. Deleting a folder keeps its notes.
 - Drag a note to change its place, to put it in a folder or take it out, or to pin it. Drag a folder to change its place.
 
 ### Changed
+- Screen readers can identify the note title and toolbar, read shortcut help in Aa, and get the width and folder state in Settings. Hidden notes and controls behind menus stay out of the way.
+- A rounded outline shows when you’re editing the note title. Press Tab or Return to go back to the note.
+- The bottom toolbar now labels Find and groups the formatting buttons. The search field shows the match count, with larger arrows below it and an expandable Replace row for the open note.
+- Links have a soft blue tint. Tables and code blocks have rounded edges, with subtle row separators and a thin line between sections.
+- The sidebar now slides over the compact editor. Follow a note as it moves into Pinned, and see the checklist count turn green when you finish the last task. Reduce Motion skips the movement.
+- Settings opens inside the panel. Expand Notes folder to move notes into an empty folder or open a different library.
+- New installs default to `~/Sidekick`. The welcome card offers On My Mac, iCloud Drive and Choose Folder. Updating keeps existing libraries in place.
+- Sidekick’s new icon is a masked note with a red-orange cape. The mask also appears in the menu bar.
+- Notes have more space between lines, smaller headings and an opening quotation mark beside each block quote.
+- New Note uses ⌘T only. New Folder still uses ⇧⌘N.
+- New notes open with the cursor in the body. Click the title or press ⇧Tab at the start of the note to rename it.
+- After a delete, Undo floats above the toolbar for three seconds. Hovering pauses the countdown. ⌘Z still works after the message fades until you edit text.
 - The note title is smaller, so a longer title fits before it ends in "…", and it no longer competes with a heading in the note. Point at a cut title to read it in full.
-- A new sidebar look: Pinned, each folder and Notes are sections with small headings, and each folder has a colour dot. A note shows two lines of its text, and the selected note is a raised card.
+- The sidebar groups notes into cards for Pinned, folders and Unsorted. Unsorted holds notes outside folders. Each title has the last edit time or date underneath it. The selected note uses its folder’s color. Text previews appear in search results.
 - Under the note title, a line says when the note was last edited and which folder it is in. The title and toolbar area has the same white as the text.
-- "No Note Selected" has a New Note button, and "No Matches" has a Clear Search button. The tooltip of the + button shows Cmd+N.
+- "No Note Selected" has a New Note button. The tooltip of the + button shows Cmd+T.
 - When the panel appears, you can type into the open note straight away, without clicking it first.
 - A new note scrolls into view in the sidebar, and so does the selected note when you clear a search.
 - Opening a search result with Return or a click scrolls the note to the first match and puts the cursor after it.
 - If the panel's display goes away while the panel is open, the panel moves onto a screen you have.
-- The note previews in the sidebar are easier to read, and in search results the matching word is bold. When several results have the same title, each shows its folder.
-- At the narrowest panel width the sidebar header fits on one line, and the search field says "Search".
+- All notes search previews the highlighted result as you hover or use the arrow keys. Esc returns to your draft. Results show highlighted matches and the folder or Unsorted.
+- The sidebar magnifying glass opens search across all notes, even in compact mode.
 - Notes whose titles start with the same long words show the word that tells them apart, such as "Winter… agenda". Point at one to read the full title.
 - An open, empty folder has a "New note here" button.
 - The "File changed on disk" notice explains both choices, and its buttons say "Keep My Edits" and "Reload from Disk".
+
+### Fixed
+- Edits from another app now appear automatically when it writes directly into a note or restores an earlier version of its text.
+- If an edit is still unsaved when you quit, Sidekick offers to reopen the note for review before you lose your changes. If another app moved or removed the original, you can save a copy in Unsorted.
 
 ## [1.6.0] - 2026-12-15
 

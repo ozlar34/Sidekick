@@ -23,6 +23,10 @@ does this by default.
 
 `/state` reports the editor's `blocks` (block kinds), `markdown` and `lineCount`, and `/set` takes markdown.
 
+With the panel shown, `GET /accessibility` returns the panel’s accessibility elements in tree order, with depth, role, label, value, help and state when available. It reads up to 512 elements at depths 0–31. It skips note body values. Labels, file paths and title fields can contain personal information, so use the fixture folder.
+
+Compare `/state` fields `toolbarFocus`, `formattingFocus` and `settingsFocus` with the selected and enabled controls. For example, moving to a different style in Aa should leave the applied style selected. Headless checks cannot confirm VoiceOver speech or cursor movement.
+
 Endpoints are listed at the top of `Sources/Sidekick/Debug/DebugHarness.swift`.
 Without the flag the harness is inert.
 

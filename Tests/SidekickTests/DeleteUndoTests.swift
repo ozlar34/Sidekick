@@ -6,6 +6,34 @@ import XCTest
 @MainActor
 final class DeleteUndoTests: XCTestCase {
 
+    func testToastPausesAndResumesWithOnlyTheRemainingTime() {
+        let start = ContinuousClock.now
+        var countdown = DeleteToastCountdown(now: start)
+        XCTAssertEqual(countdown.deadline, start + .seconds(3))
+        countdown.setPaused(true, now: start + .seconds(2))
+        XCTAssertNil(countdown.deadline)
+        countdown.setPaused(false, now: start + .seconds(12))
+        XCTAssertEqual(countdown.deadline, start + .seconds(13))
+    }
+
+    func testToastTimeoutLeavesKeyboardUndoUntilTheNextEdit() {
+        let state = PanelState()
+        let first = UUID(), second = UUID()
+        state.trackDelete(first)
+        state.trackDelete(second)
+        state.dismissDeleteToast(for: first)
+        XCTAssertEqual(state.deleteToastID, second)
+        state.dismissDeleteToast(for: second)
+        XCTAssertNil(state.deleteToastID)
+        XCTAssertEqual(state.newestDeleteID, second)
+        state.trackDelete(nil)
+        XCTAssertNil(state.newestDeleteID)
+        state.trackDelete(second)
+        XCTAssertEqual(state.deleteToastID, second)
+        state.trackDelete(nil)
+        XCTAssertNil(state.deleteToastID)
+    }
+
     private func makeStore(_ folder: TempFolder, trash: TempFolder) throws -> NoteStore {
         let bin = trash.url
         return try NoteStore(folder: folder.url, startWatcherImmediately: false, trash: { url in
@@ -17,6 +45,53 @@ final class DeleteUndoTests: XCTestCase {
 
     private func write(_ name: String, _ text: String, in folder: TempFolder) throws {
         try Data(text.utf8).write(to: folder.url.appendingPathComponent(name))
+    }
+
+    func testConfirmingAnotherRowLeavesOpenNoteSelected() async throws {
+        let folder = TempFolder(), bin = TempFolder()
+        let store = try makeStore(folder, trash: bin)
+        let target = try await store.create()
+        _ = try await store.create()
+        let current = try await store.create()
+        let state = PanelState()
+        state.selectedNoteID = current.id
+        state.pendingDeleteID = target.id
+        await state.confirmDelete(target.id, store: store)
+        XCTAssertEqual(state.selectedNoteID, current.id)
+        XCTAssertEqual(store.lastDeleted?.id, target.id)
+        XCTAssertNil(state.pendingDeleteID)
+    }
+
+    func testUndoAfterImmediateDeleteIncludesTheLatestEdit() async throws {
+        let folder = TempFolder(), bin = TempFolder()
+        let store = try makeStore(folder, trash: bin)
+        let note = try await store.create()
+        let open = try XCTUnwrap(store.openNote(note.id, scheduler: ManualScheduler()))
+        let editor = NewEditorHost(note: open)
+        editor.type("Latest edit")
+        let expected = open.markdown
+        XCTAssertTrue(expected.contains("Latest edit"))
+        try await store.delete(note.id)
+        _ = try await store.undoDelete()
+        XCTAssertEqual(store.notes.first?.body, expected)
+    }
+
+    func testConfirmationLeavesBothVersionsIntactWhenSavingConflicts() async throws {
+        let folder = TempFolder(), bin = TempFolder()
+        let store = try makeStore(folder, trash: bin)
+        let note = try await store.create()
+        let open = try XCTUnwrap(store.openNote(note.id, scheduler: ManualScheduler()))
+        let editor = NewEditorHost(note: open)
+        editor.type("Unsaved")
+        let unsaved = editor.string
+        try write(note.filename, "Updated elsewhere", in: folder)
+        let state = PanelState()
+        state.pendingDeleteID = note.id
+        await state.confirmDelete(note.id, store: store)
+        XCTAssertNotNil(state.problem)
+        XCTAssertNil(store.lastDeleted)
+        XCTAssertEqual(editor.string, unsaved)
+        XCTAssertEqual(try String(contentsOf: folder.url.appendingPathComponent(note.filename), encoding: .utf8), "Updated elsewhere")
     }
 
     func testUndoBringsTheNoteBackWithItsIdBodyPinAndPlace() async throws {

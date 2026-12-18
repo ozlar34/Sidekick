@@ -19,15 +19,16 @@ import Network
 ///
 /// Endpoints (all JSON; POST bodies are JSON objects):
 ///   GET  /state                 → panel/window/editor/store snapshot
+///   GET  /accessibility         → in-process accessibility tree for the visible panel
 ///   GET  /glyphs                → per-character glyph rects (text-container coords)
 ///   POST /summon  /dismiss      → toggle the panel
 ///   POST /open   {id|title}     → select a note
 ///   POST /set    {text}         → replace editor body through the user edit path (markdown text; new editor: parsed through the note document)
-///   POST /click  {x,y,count?,space?,drag_to?}   → real NSEvent click (text coords)
+///   POST /click  {x,y,count?,space?,drag_to?,button?} → NSEvent click (button "left" or "middle")
 ///   POST /key    {key,mods?} | {chars,mods?}    → real NSEvent key press
 ///   POST /type   {text}         → one key event per character
 ///   POST /select {location,length}              → programmatic caret placement
-///   POST /screenshot {path,region?,window?}     → PNG of the panel, or of the settings / welcome window
+///   POST /screenshot {path,region?,window?}     → PNG of the panel, or of Settings or the welcome window
 ///   POST /focus  {target: title|search}         → caret into the title or the search field
 ///   POST /menu   {path: ["Note","Pin"]}         → choose a main-menu item
 ///   /key and /type take `to: "focused"` (the first responder as it is) and `window: "settings"|"welcome"`.
@@ -100,6 +101,7 @@ final class DebugHarness {
         do {
             switch (req.method, req.path) {
             case ("GET", "/state"):        return (200, try state())
+            case ("GET", "/accessibility"): return (200, try accessibilitySnapshot())
             case ("GET", "/glyphs"):       return (200, try glyphs())
             case ("POST", "/summon"):      return (200, summon(true))
             case ("POST", "/dismiss"):     return (200, summon(false))
@@ -130,7 +132,9 @@ final class DebugHarness {
 
     // MARK: - Lookups
 
+    var showingSettings: Bool { app.panelController.panelState.showingSettings }
     var panel: SidekickPanel? { app.panelController.panel }
+    var deletePopover: DeleteNotePopover? { app.panelController.deletePopover }
 
     /// The editor's text view (`NoteTextView`).
     func textView() throws -> NoteTextView {
@@ -141,10 +145,7 @@ final class DebugHarness {
     }
 
     static func findTextView(in view: NSView?) -> NoteTextView? {
-        guard let view else { return nil }
-        if let tv = view as? NoteTextView { return tv }
-        for sub in view.subviews { if let tv = findTextView(in: sub) { return tv } }
-        return nil
+        PanelController.editor(in: view)
     }
 
     func rect(_ r: NSRect) -> [String: Any] {
@@ -160,7 +161,14 @@ final class DebugHarness {
         out["notes"] = (store?.notes ?? []).map { n -> [String: Any] in
             ["id": n.id.uuidString, "title": n.title, "filename": n.filename, "bodyLength": (n.body as NSString).length]
         }
+        out["showingSettings"] = showingSettings
         out["selectedNoteID"] = app.panelController.panelState.selectedNoteID?.uuidString ?? NSNull()
+        out["pendingDeleteID"] = app.panelController.panelState.pendingDeleteID?.uuidString ?? NSNull()
+        out["deleteToastID"] = app.panelController.panelState.deleteToastID?.uuidString ?? NSNull()
+        if let popup = deletePopover, popup.isVisible {
+            out["deleteFrame"] = rect(popup.frame)
+            out["deleteAlpha"] = popup.alphaValue
+        }
         if let id = app.panelController.panelState.selectedNoteID,
            let n = store?.notes.first(where: { $0.id == id }) {
             out["selectedNoteBody"] = n.body
@@ -169,7 +177,19 @@ final class DebugHarness {
         out["panelIsKey"] = panel?.isKeyWindow ?? false
         out["appIsActive"] = NSApp.isActive
         let search = app.panelController.panelState
+        out["settingsFocus"] = search.settingsFocus?.rawValue ?? NSNull() as Any
+        out["toolbarFocus"] = search.toolbarFocus?.rawValue ?? NSNull() as Any
+        out["formattingVisible"] = search.formatting != nil
+        out["formattingFocus"] = search.formatting?.focus.map { String(describing: $0) } ?? NSNull() as Any
+        switch search.libraryFocus {
+        case .note(let id): out["libraryFocus"] = ["note": id.uuidString]
+        case .folder(let name): out["libraryFocus"] = ["folder": name]
+        case .empty(let name): out["libraryFocus"] = ["empty": name]
+        default: out["libraryFocus"] = NSNull()
+        }
         out["search"] = ["visible": search.searchVisible, "focused": search.searchFocused,
+                         "resultID": store.flatMap { search.preview(in: $0) }?.id.uuidString ?? NSNull(),
+                         "showingResultList": search.showingResultList,
                          "scope": search.searchScope == .note ? "note" : "all", "query": search.searchQuery,
                          "matches": search.localMatches.count, "index": search.localIndex, "library": search.showingLibrary] as [String: Any]
         out["headless"] = HeadlessMode.isOn
@@ -192,6 +212,11 @@ final class DebugHarness {
             ed["visibleRect"] = rect(tv.visibleRect)
             ed["textContainerOrigin"] = ["x": tv.textContainerOrigin.x, "y": tv.textContainerOrigin.y]
             ed["isFirstResponder"] = panel.firstResponder === tv
+            if let bubble = tv.selectionBubble, let placement = bubble.placement {
+                ed["selectionBubble"] = rect(placement.frame)
+                ed["bubbleExpanded"] = bubble.expanded
+                ed["bubbleBelow"] = placement.below
+            }
             ed["isHidden"] = tv.isHiddenOrHasHiddenAncestor
             ed["alpha"] = tv.alphaValue
             ed["layerOpacity"] = tv.layer?.opacity ?? NSNull()
@@ -211,6 +236,10 @@ final class DebugHarness {
             }
             // Block kinds and the markdown the note document produces.
             ed["blocks"] = tv.blockKinds
+            let progress = tv.content.progress
+            ed["checklistHeader"] = progress.header.label
+            ed["checklistSections"] = progress.sections.keys.sorted().compactMap { progress.sections[$0]?.label }
+            if let task = tv.animatedTask { ed["taskFill"] = task.fill }
             ed["markdown"] = tv.markdown
             ed["caretRect"] = rect(NoteTextEngine.caretRect(in: tv, at: sel.location))
             ed["lineCount"] = NoteTextEngine.lineCount(in: tv)
@@ -290,17 +319,17 @@ final class DebugHarness {
         return ["query": app.panelController.panelState.searchQuery]
     }
 
-    /// Opens the Settings window as Settings… ⌘, does; returns its window number (for `screencapture -l`).
+    /// Opens in-panel Settings as Settings… ⌘, does; returns its window number (for `screencapture -l`).
     private func openSettings() -> [String: Any] {
         app.openSettings(nil)
-        let window = NSApp.windows.first { $0.title == "Sidekick Settings" && $0.isVisible }
+        let window = app.panelController.panel
         return ["windowNumber": window?.windowNumber ?? NSNull()]
     }
 
-    /// Deletes the selected note the way Note > Delete does (that item has no shortcut to send).
+    /// Ask for confirmation, just like Note > Delete.
     private func deleteSelected() -> [String: Any] {
         app.deleteNote(nil)
-        return ["deleted": app.panelController.panelState.selectedNoteID.map { $0.uuidString } ?? NSNull()]
+        return ["pendingDeleteID": app.panelController.panelState.pendingDeleteID?.uuidString ?? NSNull()]
     }
 
     /// Puts the caret in the note's title field: `{"target": "title", "caret": "end"|"start"}` (end by default), or
@@ -312,7 +341,7 @@ final class DebugHarness {
             return ["requested": "search"]
         }
         guard json["target"] as? String == "title" else { throw fail("target must be title or search") }
-        guard let field = Self.findTitleField(in: panel.contentView) else { throw fail("title field not mounted") }
+        guard let field = PanelController.titleField(in: panel.contentView) else { throw fail("title field not mounted") }
         panel.makeFirstResponder(field)
         if let editor = field.currentEditor() {
             let end = (field.stringValue as NSString).length
@@ -320,13 +349,6 @@ final class DebugHarness {
             editor.scrollRangeToVisible(editor.selectedRange)
         }
         return ["firstResponder": panel.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? NSNull()]
-    }
-
-    private static func findTitleField(in view: NSView?) -> NSTextField? {
-        guard let view else { return nil }
-        if let tf = view as? NSTextField, tf.isEditable, tf.placeholderString == "Untitled" { return tf }
-        for sub in view.subviews { if let tf = findTitleField(in: sub) { return tf } }
-        return nil
     }
 
     private func open(_ json: [String: Any]) throws -> [String: Any] {

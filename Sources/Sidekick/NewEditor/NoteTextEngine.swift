@@ -146,7 +146,7 @@ enum NoteTextEngine {
     static func drawAsLinks(_ ranges: [NSRange], in tv: NSTextView) {
         guard let lm = tv.layoutManager, let storage = tv.textStorage else { return }
         lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
-        for r in ranges { lm.addTemporaryAttributes([.foregroundColor: NSColor.linkColor], forCharacterRange: r) }
+        for r in ranges { lm.addTemporaryAttributes([.foregroundColor: NoteBuffer.linkInk], forCharacterRange: r) }
     }
 
     /// Every link and pill (`visible` limits them to what is on screen), in document order.
@@ -187,11 +187,11 @@ enum NoteTextEngine {
 
     // MARK: Block markers
 
-    /// One drawn block marker: bullet, number or checkbox of the paragraph that starts at `start`
+    /// One drawn block marker: bullet, number, quote, divider or checkbox of the paragraph that starts at `start`
     /// (`start == string length` for the empty last paragraph). `rect` is the marker's frame in view coordinates;
     /// for a checkbox it is also the click target.
     struct Marker: Equatable {
-        enum Shape: Equatable { case bullet, nestedBullet, number(String), checkbox(checked: Bool), divider }
+        enum Shape: Equatable { case bullet, nestedBullet, number(String), checkbox(checked: Bool), progress(TaskCount), quote, divider }
         var start: Int
         var shape: Shape
         var rect: NSRect
@@ -232,8 +232,15 @@ enum NoteTextEngine {
 
     /// Start of the paragraph whose drawn checkbox contains `point` (view coordinates), if any.
     static func checkbox(in tv: NSTextView, at point: NSPoint) -> (start: Int, checked: Bool)? {
-        for m in markers(in: tv) {
-            if case .checkbox(let checked) = m.shape, m.rect.insetBy(dx: -4, dy: -5).offsetBy(dx: -1, dy: 0).contains(point) { return (m.start, checked) }
+        guard let lm = tv.layoutManager as? NoteLayoutManager, let tc = tv.textContainer else { return nil }
+        let origin = tv.textContainerOrigin
+        let local = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        guard local.x >= tc.lineFragmentPadding - 5, local.x < tc.lineFragmentPadding + NoteLayoutManager.taskDiameter + 3 else { return nil }
+        // Only the lines under the pointer can be hit. Keep mouse movement independent of the note's length.
+        let band = NSRect(x: 0, y: local.y - 5, width: tc.size.width, height: 10)
+        for m in lm.markers(in: lm.glyphRange(forBoundingRect: band, in: tc)) {
+            if case .checkbox(let checked) = m.shape,
+               m.rect.insetBy(dx: -4, dy: -5).offsetBy(dx: -1, dy: 0).contains(local) { return (m.start, checked) }
         }
         return nil
     }
@@ -248,17 +255,21 @@ final class NoteLayoutManager: NSLayoutManager {
     var bulletOffset: (Int) -> CGFloat = { _ in 0 }
 
     private static let markerFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
-    private static let squareSide: CGFloat = 11
+    fileprivate static let taskDiameter: CGFloat = 17
 
-    /// Baseline of the first line of a paragraph with a 20 pt line box and 15 pt body font.
+    private static let quoteSymbol = NSImage(systemSymbolName: "quote.opening", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 18, weight: .bold)
+            .applying(.init(paletteColors: [.labelColor])))
+
+    /// Baseline of the marker's first line.
     private func baseline(ofLineAt frag: NSRect, glyph: Int?) -> CGFloat {
         // A line with text: where AppKit put its first glyph.
         if let g = glyph, g < numberOfGlyphs, let ns = textStorage?.string as NSString?,
            ns.character(at: characterIndexForGlyph(at: g)) != 0x0A { return frag.minY + location(forGlyphAt: g).y }
         // An empty line (only its line break, or no glyph at all in the last paragraph): AppKit gives no usable
-        // glyph position, so this is where the baseline of text in the 20 pt line box would be.
+        // glyph position, so this is where the baseline of text in the list line box would be.
         let f = NoteBuffer.numberFont
-        return frag.minY + 20 - (defaultLineHeight(for: f) - defaultBaselineOffset(for: f))
+        return frag.minY + NoteBuffer.listLineHeight - (defaultLineHeight(for: f) - defaultBaselineOffset(for: f))
     }
 
     /// Text indent of the empty last paragraph.
@@ -287,12 +298,29 @@ final class NoteLayoutManager: NSLayoutManager {
                 out.append(.init(start: start, shape: .number(text),
                                  rect: NSRect(x: x, y: base - f.ascender, width: NoteBuffer.numberWidth(text), height: f.ascender - f.descender)))
             case .checklist(let checked):
-                let side = Self.squareSide
+                let side = Self.taskDiameter
                 out.append(.init(start: start, shape: .checkbox(checked: checked),
                                  rect: NSRect(x: x, y: base - Self.markerFont.capHeight / 2 - side / 2, width: side, height: side)))
-            case .divider:   // a hairline across the text width, centred on its (empty) line
+            case .heading:
+                guard let tv = tc.textView as? NoteTextView, !tv.content.progress.sections.isEmpty,
+                      let count = tv.content.progress.sections[paragraphIndex()], let glyph else { return }
+                let line = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                let viewport = tv.enclosingScrollView?.contentSize.width ?? tv.frame.width
+                let right = min(tc.size.width, viewport - 2 * tv.textContainerInset.width) - padding
+                guard line.maxX + 4 < right - count.width else { return }
+                out.append(.init(start: start, shape: .progress(count),
+                                 rect: NSRect(x: right - count.width, y: line.midY - 8, width: count.width, height: 16)))
+            case .quote:
+                // The preceding newline carries its paragraph's kind, even when it is offscreen.
+                if start > 0, NoteBuffer.kind(fromAttribute: storage.attribute(.noteBlockKind, at: start - 1, effectiveRange: nil)) == .quote { return }
+                guard let size = Self.quoteSymbol?.size else { return }
+                let y = base - Self.markerFont.capHeight / 2 - size.height / 2
+                out.append(.init(start: start, shape: .quote, rect: NSRect(origin: NSPoint(x: x, y: y), size: size)))
+            case .divider:
+                // Match the caret's line box. The full fragment also includes paragraph spacing.
+                let line = glyph.map { lineFragmentUsedRect(forGlyphAt: $0, effectiveRange: nil) } ?? frag
                 out.append(.init(start: start, shape: .divider,
-                                 rect: NSRect(x: x, y: frag.midY - 0.5, width: max(0, tc.size.width - padding * 2), height: 1)))
+                                 rect: NSRect(x: x, y: (line.midY - 0.5).rounded(), width: self.columnWidth(in: tc), height: 1)))
             default: break
             }
         }
@@ -328,8 +356,9 @@ final class NoteLayoutManager: NSLayoutManager {
     }
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        // Selection and search highlights must remain above the decorative fills.
         drawCodeAndTables(forGlyphRange: glyphsToShow, at: origin)
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         // Not the marker of the empty last paragraph: that line has no glyph, so a redraw of it alone never comes
         // here (the box would go away). The text view draws that one.
         for m in markers(in: glyphsToShow) where m.start < (textStorage?.length ?? 0) { draw(m, at: origin) }
@@ -353,48 +382,59 @@ final class NoteLayoutManager: NSLayoutManager {
             NSGraphicsContext.restoreGraphicsState()
         case .number(let text):
             (text as NSString).draw(at: rect.origin, withAttributes: [.font: NoteBuffer.numberFont, .foregroundColor: NSColor.secondaryLabelColor])
+        case .quote:
+            Self.quoteSymbol?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.42, respectFlipped: true, hints: nil)
         case .divider:
-            NSColor.tertiaryLabelColor.setFill()
+            Self.rule.setFill()
             rect.fill()
+        case .progress(let count):
+            let animation = (textContainers.first?.textView as? NoteTextView)?.animatedProgress
+            let progress = animation.flatMap { $0.start == m.start ? $0 : nil }
+            Self.drawProgress(count, in: rect, fraction: progress?.fraction ?? count.fraction, pulse: progress?.pulse ?? 0)
         case .checkbox(let checked):
-            NSGraphicsContext.current?.saveGraphicsState()
-            let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
-            path.lineWidth = 1
-            if checked {
-                NSColor.secondaryLabelColor.withAlphaComponent(0.15).setFill()
-                path.fill()
-                NSColor.separatorColor.setStroke()
-                path.stroke()
-                let check = NSBezierPath()
-                check.move(to: NSPoint(x: rect.minX + 2, y: rect.minY + 5))
-                check.line(to: NSPoint(x: rect.minX + 4, y: rect.minY + 8))
-                check.line(to: NSPoint(x: rect.minX + 9, y: rect.minY + 2))
-                check.lineWidth = 1.5
-                NSColor.textColor.setStroke()
-                check.stroke()
-            } else {
-                NSColor.secondaryLabelColor.setStroke()   // an empty box must read as something to click
-                path.stroke()
-            }
-            NSGraphicsContext.current?.restoreGraphicsState()
+            let animation = (textContainers.first?.textView as? NoteTextView)?.animatedTask
+            let fill = animation.flatMap { $0.start == m.start ? $0.fill : nil }
+            Self.drawTask(in: rect, fill: fill ?? (checked ? 1 : 0))
         }
     }
 }
 
 extension NoteTextView {
+    /// Keep the prompt out of the text storage, selection, undo stack and saved Markdown.
+    var showsWritingPrompt: Bool {
+        isEditable && content.storage.length == 0 && tailKind == .paragraph && !hasMarkedText()
+    }
+
     /// The marker of the empty last paragraph (bullet, number, checkbox) is drawn here: its line has no glyph, and
     /// AppKit asks the layout manager to draw only where glyphs are. After `super`, because the layout is current then.
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         NoteTextEngine.drawTailMarker(in: self)
+        guard showsWritingPrompt, let textContainer else { return }
+        var point = textContainerOrigin
+        point.x += textContainer.lineFragmentPadding
+        var attributes = NoteBuffer.typingAttributes(for: .paragraph)
+        attributes[.foregroundColor] = NSColor.secondaryLabelColor
+        ("Start writing…" as NSString).draw(at: point, withAttributes: attributes)
     }
 }
 
 // MARK: Code block and table drawing
 
 extension NoteTextEngine {
-    /// A table drawn as a grid: one rect per row (header first) and the x of every vertical line, left to right.
+    /// A table drawn as a grid: one rect per row (header first) and the x of every column edge, left to right.
     struct TableGrid { var rows: [NSRect]; var columnEdges: [CGFloat] }
+
+    static func positionCopyButtons(_ copyButtons: [CodeCopyButton], in tv: NoteTextView) {
+        guard let lm = tv.layoutManager as? NoteLayoutManager else { return }
+        for button in copyButtons {
+            guard NSMaxRange(button.paragraph) <= (tv.textStorage?.length ?? 0),
+                  let box = lm.codeRect(for: button.paragraph) else { button.isHidden = true; continue }
+            button.isHidden = false
+            button.frame = NSRect(x: tv.textContainerOrigin.x + box.maxX - 30, y: tv.textContainerOrigin.y + box.minY + 4,
+                                  width: 26, height: 26)
+        }
+    }
 
     /// Background rect of every code block, in view coordinates.
     static func codeBackgrounds(in tv: NSTextView) -> [NSRect] {
@@ -402,15 +442,6 @@ extension NoteTextEngine {
         lm.ensureLayout(for: tc)
         let origin = tv.textContainerOrigin
         return lm.blocks(of: .fence, in: NSRange(location: 0, length: lm.textStorage?.length ?? 0)).compactMap { lm.codeRect(for: $0) }
-            .map { $0.offsetBy(dx: origin.x, dy: origin.y) }
-    }
-
-    /// The bar of every run of quote lines, in view coordinates.
-    static func quoteBars(in tv: NSTextView) -> [NSRect] {
-        guard let lm = tv.layoutManager as? NoteLayoutManager, let tc = tv.textContainer else { return [] }
-        lm.ensureLayout(for: tc)
-        let origin = tv.textContainerOrigin
-        return lm.quoteRuns(in: NSRange(location: 0, length: lm.textStorage?.length ?? 0)).compactMap { lm.quoteBarRect(for: $0) }
             .map { $0.offsetBy(dx: origin.x, dy: origin.y) }
     }
 
@@ -425,36 +456,83 @@ extension NoteTextEngine {
 }
 
 /// Draws what is not text: the background of code blocks and the grid of tables. Both come from the paragraph's
-/// block kind (and, for a table, its tab stops) and leave no trace in the text, the caret positions or the file.
+/// block kind (and, for a table, its column edges) and leave no trace in the text, the caret positions or the file.
 extension NoteLayoutManager {
-    private static let codeOutset: CGFloat = 4
+    private static let surface = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.19, green: 0.195, blue: 0.205, alpha: 1)
+            : NSColor(srgbRed: 0.953, green: 0.961, blue: 0.973, alpha: 1)
+    }
+    private static var rule: NSColor { NSColor.labelColor.withAlphaComponent(0.11) }
 
-    func drawCodeAndTables(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+    private func columnWidth(in tc: NSTextContainer) -> CGFloat {
+        var width = tc.size.width
+        if let tv = tc.textView, let scroll = tv.enclosingScrollView, scroll.hasHorizontalScroller {
+            width = min(width, scroll.contentSize.width - 2 * tv.textContainerInset.width)
+        }
+        return max(0, width - tc.lineFragmentPadding * 2)
+    }
+
+    private func drawCodeAndTables(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let storage = textStorage, storage.length > 0 else { return }
         let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-        NSColor.quaternaryLabelColor.setFill()
         for para in blocks(of: .fence, in: chars) {
-            if let rect = codeRect(for: para) { NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: 4, yRadius: 4).fill() }
-        }
-        // One bar per run of quote lines: drawn piecewise, translucent pieces would overlap into seams.
-        for run in quoteRuns(in: chars) {
-            guard let rect = quoteBarRect(for: run) else { continue }
-            NSColor.secondaryLabelColor.setFill()
-            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y), xRadius: 1.5, yRadius: 1.5).fill()
+            guard let box = codeRect(for: para) else { continue }
+            let rect = box.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            Self.surface.setFill()
+            path.fill()
+            Self.rule.setStroke()
+            path.stroke()
         }
         for para in blocks(of: .table, in: chars) {
             guard let grid = grid(for: para), let header = grid.rows.first, let last = grid.rows.last else { continue }
-            let left = grid.columnEdges[0] + origin.x, right = grid.columnEdges[grid.columnEdges.count - 1] + origin.x
-            let top = header.minY + origin.y, bottom = last.maxY + origin.y
-            NSColor.quaternaryLabelColor.setFill()
-            NSRect(x: left, y: top, width: right - left, height: header.height).fill()
-            NSColor.separatorColor.setFill()
-            let line: CGFloat = 1
-            NSRect(x: left, y: top, width: right - left, height: line).fill()
-            for row in grid.rows { NSRect(x: left, y: row.maxY + origin.y - (row == last ? line : 0), width: right - left, height: line).fill() }
-            for x in grid.columnEdges {
-                NSRect(x: x + origin.x - (x == grid.columnEdges.last ? line : 0), y: top, width: line, height: bottom - top).fill()
+            let rect = header.union(last).offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            Self.surface.setFill()
+            header.offsetBy(dx: origin.x, dy: origin.y).fill()
+            Self.rule.setFill()
+            for row in grid.rows.dropLast() {
+                NSRect(x: rect.minX, y: (row.maxY + origin.y).rounded(), width: rect.width, height: 1).fill()
             }
+            NSGraphicsContext.restoreGraphicsState()
+            Self.rule.setStroke()
+            path.stroke()
+        }
+        drawInlineBackgrounds(in: chars, at: origin)
+    }
+
+    /// Keep the native glyph advances and wrap a separate tint around each visible line.
+    private func drawInlineBackgrounds(in chars: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage, let tc = textContainers.first else { return }
+        func paint(_ range: NSRange, link: Bool) {
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, line, _ in
+                let part = NSIntersectionRange(line, glyphs)
+                guard part.length > 0 else { return }
+                let bounds = self.boundingRect(forGlyphRange: part, in: tc)
+                let height = min(used.height - 2, 20)
+                let box = NSRect(x: origin.x + bounds.minX - 2, y: origin.y + used.midY - height / 2 + 2,
+                                 width: bounds.width + 4, height: height)
+                let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
+                (link ? NSColor.systemBlue.withAlphaComponent(0.11) : Self.surface).setFill()
+                path.fill()
+                if !link {
+                    Self.rule.setStroke()
+                    path.lineWidth = 0.6
+                    path.stroke()
+                }
+            }
+        }
+        storage.enumerateAttribute(.noteStyle, in: chars) { value, range, _ in
+            guard let style = value as? NoteRunStyle, style.pill == nil, style.code || style.link != nil else { return }
+            paint(range, link: style.link != nil)
+        }
+        for found in (tc.textView as? NoteTextView)?.foundLinks ?? [] {
+            let part = NSIntersectionRange(found.range, chars)
+            if part.length > 0 { paint(part, link: true) }
         }
     }
 
@@ -484,53 +562,13 @@ extension NoteLayoutManager {
     /// Full-width background of a code block, in container coordinates.
     func codeRect(for para: NSRange) -> NSRect? {
         guard let tc = textContainers.first, let used = usedRect(of: para) else { return nil }
-        let out = Self.codeOutset
-        return NSRect(x: -out, y: used.minY - out, width: tc.size.width + 2 * out, height: used.height + 2 * out)
+        return NSRect(x: tc.lineFragmentPadding, y: used.minY - 10, width: columnWidth(in: tc), height: used.height + 20)
     }
-
-    /// The bar left of the quote lines in `para`: as tall as their lines, inside the quote's indent. Container
-    /// coordinates.
-    func quoteBarRect(for para: NSRange) -> NSRect? {
-        guard let tc = textContainers.first else { return nil }
-        let glyphs = glyphRange(forCharacterRange: para, actualCharacterRange: nil)
-        var union: NSRect?
-        enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in union = union.map { $0.union(rect) } ?? rect }
-        guard let lines = union else { return nil }
-        return NSRect(x: tc.lineFragmentPadding + Self.quoteBarInset, y: lines.minY, width: Self.quoteBarWidth, height: lines.height)
-    }
-
-    /// Each run of consecutive quote paragraphs that meets `chars`, once, in text order.
-    func quoteRuns(in chars: NSRange) -> [NSRange] {
-        var seen = Set<Int>()
-        return blocks(of: .quote, in: chars).map { quoteRun(around: $0) }.filter { seen.insert($0.location).inserted }
-    }
-
-    /// The quote paragraph `para` together with the quote paragraphs right before and after it.
-    func quoteRun(around para: NSRange) -> NSRange {
-        guard let storage = textStorage else { return para }
-        let ns = storage.string as NSString
-        func isQuote(_ loc: Int) -> Bool {
-            NoteBuffer.kind(fromAttribute: storage.attribute(.noteBlockKind, at: loc, effectiveRange: nil)) == .quote
-        }
-        var start = para.location, end = NSMaxRange(para)
-        while start > 0 {
-            let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
-            guard isQuote(prev.location) else { break }
-            start = prev.location
-        }
-        while end < ns.length, isQuote(end) {
-            end = NSMaxRange(ns.paragraphRange(for: NSRange(location: end, length: 0)))
-        }
-        return NSRange(location: start, length: end - start)
-    }
-
-    static let quoteBarWidth: CGFloat = 3
-    static let quoteBarInset: CGFloat = 2
 
     /// Rows and column edges of a table, in container coordinates.
     func grid(for para: NSRange) -> NoteTextEngine.TableGrid? {
         guard let storage = textStorage, let tc = textContainers.first,
-              let style = storage.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle else { return nil }
+              let edges = storage.attribute(.noteTableEdges, at: para.location, effectiveRange: nil) as? [CGFloat] else { return nil }
         let ns = storage.string as NSString
         var rows: [NSRect] = []
         var start = para.location
@@ -538,10 +576,7 @@ extension NoteLayoutManager {
             guard let r = usedRect(of: NSRange(location: start, length: i + 1 - start)) else { return nil }
             rows.append(r); start = i + 1
         }
-        let pad = (storage.attribute(.noteTablePadding, at: para.location, effectiveRange: nil) as? NSNumber).map { CGFloat($0.doubleValue) } ?? NoteBuffer.tableCellPadding
-        let textStart = tc.lineFragmentPadding
-        let stops = style.tabStops.map(\.location)
-        let columnEdges = ([0] + stops).map { textStart + $0 - pad }
+        let columnEdges = ([0] + edges).map { tc.lineFragmentPadding + $0 }
         let left = columnEdges[0], right = columnEdges[columnEdges.count - 1]
         // Every row spans the whole grid, so that its rect is the row of the grid and not the width of its text.
         return NoteTextEngine.TableGrid(rows: rows.map { NSRect(x: left, y: $0.minY, width: right - left, height: $0.height) },

@@ -238,6 +238,7 @@ extension NoteTextView {
     /// Shows the card for `target`. Without `focus` the caret stays in the note and the card goes away as soon as the
     /// user goes on there (a click on a pill: the buttons are what it is for, and typing must not reach the address).
     func showLinkCard(for target: LinkTarget, focus: Bool) {
+        selectionBubble?.dismiss()
         if let open = linkField { open.dismiss() }
         guard let window else { return }
         let saved = selectedRange()
@@ -319,10 +320,10 @@ extension NoteTextView {
     /// Second line of the tooltip: how the address is opened.
     static let openHint = "\n⌘-click to open"
 
-    /// Pointing hand over a link, pill or found address while Command is down (Cmd+click opens it); nil (the text
-    /// cursor's default) everywhere else.
+    /// Use the hand for editable task circles and Command-clickable links.
     func cursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor? {
-        modifiers.contains(.command) && address(at: point) != nil ? .pointingHand : nil
+        if isEditable, NoteTextEngine.checkbox(in: self, at: point) != nil { return .pointingHand }
+        return modifiers.contains(.command) && address(at: point) != nil ? .pointingHand : nil
     }
 
     // MARK: Context menu

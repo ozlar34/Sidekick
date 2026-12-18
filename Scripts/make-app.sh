@@ -29,12 +29,20 @@ done
 
 cd "$(dirname "$0")/.."
 
+SHORT_VERSION="$VERSION"
+BUILD_VERSION="$VERSION"
+if [[ "$VERSION" == *-rc.* ]]; then
+    SHORT_VERSION="${VERSION%%-rc.*}"
+    BUILD_VERSION="${SHORT_VERSION}fc${VERSION##*-rc.}"
+fi
+
 echo "Building Sidekick..."
 if [ "$UNIVERSAL" = 1 ]; then
     # One build per architecture, then lipo. A single multi-arch build (--arch arm64 --arch x86_64)
     # goes through another build system, which fails on the KeyboardShortcuts package.
     # Copy each slice out before the next build: newer toolchains use one output folder for both.
     SLICE_DIR="$(mktemp -d)"
+    trap 'rm -rf "$SLICE_DIR"' EXIT
     for TRIPLE in arm64-apple-macosx x86_64-apple-macosx; do
         swift build -c release --triple "$TRIPLE" 2>&1
         BIN_DIR="$(swift build -c release --triple "$TRIPLE" --show-bin-path)"
@@ -68,9 +76,9 @@ cp "$BINARY" "$MACOS_DIR/Sidekick"
 
 # Copy the app icon and the menu bar icon (1x and 2x template images).
 # Without the template images AppDelegate falls back to an SF Symbol, so a missing one fails the build.
-for ICON in AppIcon.icns StatusBarIconTemplate.png StatusBarIconTemplate@2x.png; do
+for ICON in DashSearch.png AppIcon.icns StatusBarIconTemplate.png StatusBarIconTemplate@2x.png; do
     if [ ! -f "Resources/$ICON" ]; then
-        echo "Missing Resources/$ICON — run Scripts/generate_icon.py, then build again."
+        echo "Missing Resources/$ICON — run swift Scripts/generate-icon.swift, then build again."
         exit 1
     fi
     cp "Resources/$ICON" "$RESOURCES_DIR/$ICON"
@@ -78,7 +86,7 @@ done
 
 # Copy SPM-generated resource bundles (e.g. KeyboardShortcuts localizations).
 # Without these, Bundle.module traps when dependencies with resources init.
-cp -R "$BIN_DIR"/*.bundle "$RESOURCES_DIR/" 2>/dev/null || true
+cp -R "$BIN_DIR"/KeyboardShortcuts_KeyboardShortcuts.bundle "$RESOURCES_DIR/"
 
 # Write Info.plist (LSUIElement hides from Dock)
 cat > "$APP_DIR/Contents/Info.plist" << PLIST
@@ -95,9 +103,9 @@ cat > "$APP_DIR/Contents/Info.plist" << PLIST
     <key>CFBundleExecutable</key>
     <string>Sidekick</string>
     <key>CFBundleVersion</key>
-    <string>$VERSION</string>
+    <string>$BUILD_VERSION</string>
     <key>CFBundleShortVersionString</key>
-    <string>$VERSION</string>
+    <string>$SHORT_VERSION</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSPrincipalClass</key>
@@ -126,4 +134,5 @@ cat > "$APP_DIR/Contents/Info.plist" << PLIST
 PLIST
 
 # Ad-hoc code sign
-codesign --deep --force --sign - "$APP_DIR" 2>/dev/null && echo "Code signed (ad-hoc)." || echo "Code signing skipped."
+codesign --deep --force --sign - "$APP_DIR"
+echo "Code signed (ad-hoc)."

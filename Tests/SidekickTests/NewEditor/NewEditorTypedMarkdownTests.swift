@@ -292,8 +292,11 @@ final class NewEditorTypedMarkdownTests: XCTestCase {
     func testPastedBareURLBecomesAPill() {
         let h = NewEditorHost(markdown: "a ")
         h.select(2)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("see https://x.co/1 and https://x.co/2\nnext https://x.co/3", forType: .string)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        h.textView.clipboard = board
+        board.clearContents()
+        board.setString("see https://x.co/1 and https://x.co/2\nnext https://x.co/3", forType: .string)
         h.textView.paste(nil)
         XCTAssertEqual(h.string, "a see \u{FFFC} and \u{FFFC}\nnext \u{FFFC}")
         XCTAssertEqual(h.location, (h.string as NSString).length, "the caret stays after the pasted text")
@@ -303,8 +306,9 @@ final class NewEditorTypedMarkdownTests: XCTestCase {
         // Pasted into a code block it stays text.
         let c = NewEditorHost(markdown: "```\n\n```\n")
         c.select(0)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("https://x.co/1", forType: .string)
+        c.textView.clipboard = board
+        board.clearContents()
+        board.setString("https://x.co/1", forType: .string)
         c.textView.paste(nil)
         XCTAssertEqual(c.string, "https://x.co/1\n")
     }

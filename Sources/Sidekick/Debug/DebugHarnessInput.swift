@@ -39,35 +39,55 @@ extension DebugHarness {
         let mods = Self.modifiers(json["mods"])
         let space = json["space"] as? String ?? "text"
         let winPoint = try windowPoint(x: x, y: y, space: space, in: tv)
+        let name = json["window"] as? String ?? "panel"
+        let target = try window(named: name)
+        guard target === panel || ((target === deletePopover || name == "guide") && space == "window") else {
+            throw fail("use window coordinates for the delete confirmation or guide")
+        }
         if !HeadlessMode.isOn { panel.makeKey() }
         let ts = ProcessInfo.processInfo.systemUptime
         func ev(_ type: NSEvent.EventType, _ p: NSPoint, _ t: TimeInterval) throws -> NSEvent {
             guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: mods, timestamp: t,
-                                             windowNumber: panel.windowNumber, context: nil,
+                                             windowNumber: target.windowNumber, context: nil,
                                              eventNumber: 0, clickCount: count, pressure: 1)
             else { throw fail("event creation failed") }
             return e
+        }
+        if json["moveOnly"] as? Bool == true {
+            target.sendEvent(try ev(.mouseMoved, winPoint, ts))
+            return ["windowPoint": ["x": winPoint.x, "y": winPoint.y]]
+        }
+        if json["button"] as? String == "middle" {
+            // NSEvent.mouseEvent defaults to button 0 even for otherMouseDown. Change a local
+            // copy and deliver it directly to the debug panel, never to the system event stream.
+            for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
+                guard let copy = try ev(type, winPoint, ts).cgEvent?.copy() else { throw fail("no mouse event") }
+                copy.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                guard let event = NSEvent(cgEvent: copy) else { throw fail("no middle click") }
+                target.sendEvent(event)
+            }
+            return ["windowPoint": ["x": winPoint.x, "y": winPoint.y]]
         }
         let down = try ev(.leftMouseDown, winPoint, ts)
         if let dragTo = json["drag_to"] as? [String: Any],
            let dx = dragTo["x"] as? Double, let dy = dragTo["y"] as? Double {
             let p2 = try windowPoint(x: dx, y: dy, space: space, in: tv)
-            panel.postEvent(try ev(.leftMouseDragged, p2, ts + 0.03), atStart: false)
-            panel.postEvent(try ev(.leftMouseUp, p2, ts + 0.06), atStart: false)
+            target.postEvent(try ev(.leftMouseDragged, p2, ts + 0.03), atStart: false)
+            target.postEvent(try ev(.leftMouseUp, p2, ts + 0.06), atStart: false)
         } else {
-            panel.postEvent(try ev(.leftMouseUp, winPoint, ts + 0.05), atStart: false)
+            target.postEvent(try ev(.leftMouseUp, winPoint, ts + 0.05), atStart: false)
         }
         let before = tv.selectedRange()
         // Route through the window so the scroll view / hit-testing path is
         // exercised; the down lands on whichever view owns the point.
-        panel.sendEvent(down)
+        target.sendEvent(down)
         if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
         let after = tv.selectedRange()
         return [
             "before": ["location": before.location, "length": before.length],
             "selection": ["location": after.location, "length": after.length],
             "windowPoint": ["x": winPoint.x, "y": winPoint.y],
-            "hitView": String(describing: panel.contentView?.hitTest(winPoint).map { Swift.type(of: $0) } as Any),
+            "hitView": String(describing: target.contentView?.hitTest(winPoint).map { Swift.type(of: $0) } as Any),
         ]
     }
 
@@ -121,7 +141,7 @@ extension DebugHarness {
         switch json["window"] as? String ?? "panel" {
         case "panel":
             guard let panel else { throw fail("no panel") }
-            return (panel, json["to"] as? String == "focused" ? nil : try textView())
+            return (panel, showingSettings || json["to"] as? String == "focused" ? nil : try textView())
         case let name:
             return (try window(named: name), nil)
         }
@@ -134,7 +154,7 @@ extension DebugHarness {
         var chars: String
         if let name = json["key"] as? String, let k = Self.namedKeys[name.lowercased()] {
             keyCode = k.0
-            chars = k.1
+            chars = name.lowercased() == "tab" && mods.contains(.shift) ? "\u{19}" : k.1
         } else if let c = json["chars"] as? String {
             chars = c
             keyCode = json["keyCode"] as? UInt16 ?? 0
@@ -243,14 +263,22 @@ extension DebugHarness {
         NSApp.sendAction(action, to: target, from: item)
     }
 
-    /// A shown window by name: `panel`, `settings` or `welcome`.
+    /// A shown window by name.
     func window(named name: String) throws -> NSWindow {
         let title: String
         switch name {
         case "panel": guard let panel else { throw fail("no panel") }; return panel
-        case "settings": title = "Sidekick Settings"
+        case "delete":
+            guard let popup = deletePopover, popup.isVisible else { throw fail("no delete confirmation") }
+            return popup
+        case "settings":
+            guard let panel, panel.isVisible, showingSettings else {
+                throw fail("Settings is not shown")
+            }
+            return panel
+        case "guide": title = "Discover Sidekick"
         case "welcome": title = "Welcome to Sidekick"
-        default: throw fail("window must be panel, settings or welcome")
+        default: throw fail("window must be panel, delete, settings, guide or welcome")
         }
         guard let w = NSApp.windows.first(where: { $0.title == title && $0.isVisible }) else {
             throw fail("\(name) window is not shown")
@@ -276,6 +304,13 @@ extension DebugHarness {
             let item = menu.items[index]
             if depth == path.count - 1 {
                 guard item.isEnabled else { throw fail("\(title) is disabled") }
+                if item.action == #selector(NSApplication.terminate(_:)) {
+                    // Quit runs a nested AppKit event loop. Leave the harness's main-actor
+                    // task first so the asynchronous save and termination reply can run.
+                    let quit: @MainActor @Sendable () -> Void = { [menu] in menu.performActionForItem(at: index) }
+                    RunLoop.main.perform { MainActor.assumeIsolated { quit() } }
+                    return ["queued": path]
+                }
                 menu.performActionForItem(at: index)
                 return ["chose": path]
             }

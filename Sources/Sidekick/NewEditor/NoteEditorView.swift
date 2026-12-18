@@ -30,12 +30,16 @@ struct NoteEditorView: NSViewRepresentable {
         tv.attach(openNote.content)
         tv.onShiftTabAtStart = { [weak controller] in controller?.onShiftTabAtBodyStart?() }
         controller.textView = tv
-        tv.bindFormatState(to: controller)   // the toolbar and menu show the active styles and block kind
+        controller.selectionBubble.bind(to: tv, clip: scrollView.contentView)
+        // attach queues the initial format state after this SwiftUI update has finished.
+        tv.bindFormatState(to: controller, publishImmediately: false)
         return scrollView
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let tv = nsView.documentView as? NoteTextView else { return }
+        tv.isCovered = !context.environment.isEnabled
+        tv.setAccessibilityLabel("Note body, \(openNote.title)")
         tv.attach(openNote.content)
         // An unreadable file keeps the view read-only; a reload that succeeded makes it editable again.
         tv.isEditable = openNote.content.isEditable

@@ -23,16 +23,14 @@ final class MenuStructureTests: XCTestCase {
 
     // MARK: - D-M-01 — submenu order
 
-    func test_mainMenu_hasAppFileEditFormatNoteInOrder() {
+    func test_mainMenu_hasAppFileEditFormatNoteHelpInOrder() {
         _ = install()
         let mainMenu = NSApp.mainMenu
         XCTAssertNotNil(mainMenu, "installMainMenu() must set NSApp.mainMenu")
-        XCTAssertEqual(mainMenu?.items.count, 5,
-                       "mainMenu has 5 top-level items after Phase 11: App, File, Edit, Format, Note")
-
         let submenuTitles = mainMenu?.items.compactMap { $0.submenu?.title } ?? []
-        XCTAssertEqual(submenuTitles, ["Sidekick", "File", "Edit", "Format", "Note"],
-                       "Submenu order must be D-M-01: App → File → Edit → Format → Note")
+        XCTAssertEqual(submenuTitles, ["Sidekick", "File", "Edit", "Format", "Note", "Help"])
+        let guide = mainMenu?.items.last?.submenu?.item(withTitle: "Discover Sidekick")
+        XCTAssertEqual(guide?.action, #selector(AppDelegate.openGuide))
     }
 
     // MARK: - D-M-02 — App submenu
@@ -58,30 +56,26 @@ final class MenuStructureTests: XCTestCase {
 
     // MARK: - D-M-03 — File submenu (MENU-01 + KBD-02)
 
-    func test_fileSubmenu_hasNewNoteCmdN_andReloadNotesCmdR() {
+    func test_fileSubmenu_hasNewNoteCmdT_andReloadNotesCmdR() {
         _ = install()
         let fileSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?.submenu
         XCTAssertNotNil(fileSubmenu, "File submenu must exist (MENU-01)")
-        XCTAssertEqual(fileSubmenu?.items.count, 4, "File has 4 items: New Note, hidden New Note (⌘T), New Folder, Reload Notes")
+        XCTAssertEqual(fileSubmenu?.items.count, 3, "New Note, New Folder, Reload Notes")
 
         let newNote = fileSubmenu?.items[0]
         XCTAssertEqual(newNote?.title, "New Note", "MENU-01 title")
-        XCTAssertEqual(newNote?.keyEquivalent, "n", "MENU-01 ⌘N")
+        XCTAssertEqual(newNote?.keyEquivalent, "t", "MENU-01 ⌘T")
         XCTAssertEqual(newNote?.keyEquivalentModifierMask, .command, "MENU-01 modifier is .command only")
 
-        let newNoteTab = fileSubmenu?.items[1]
-        XCTAssertEqual(newNoteTab?.action, newNote?.action, "⌘T runs the same action as ⌘N")
-        XCTAssertEqual(newNoteTab?.keyEquivalent, "t", "⌘T")
-        XCTAssertEqual(newNoteTab?.keyEquivalentModifierMask, .command)
-        XCTAssertEqual(newNoteTab?.isHidden, true, "the File menu shows New Note once")
-        XCTAssertEqual(newNoteTab?.allowsKeyEquivalentWhenHidden, true, "a hidden item needs this to keep its shortcut")
+        XCTAssertFalse(newNote?.isHidden ?? true)
+        XCTAssertEqual(newNote?.action, #selector(AppDelegate.newNote(_:)))
 
-        let newFolder = fileSubmenu?.items[2]
+        let newFolder = fileSubmenu?.items[1]
         XCTAssertEqual(newFolder?.title, "New Folder")
-        XCTAssertEqual(newFolder?.keyEquivalent, "n")
+        XCTAssertEqual(newFolder?.keyEquivalent, "N")
         XCTAssertEqual(newFolder?.keyEquivalentModifierMask, [.command, .shift], "⇧⌘N")
 
-        let reload = fileSubmenu?.items[3]
+        let reload = fileSubmenu?.items[2]
         XCTAssertEqual(reload?.title, "Reload Notes", "KBD-02 title")
         XCTAssertEqual(reload?.keyEquivalent, "r", "KBD-02 ⌘R")
         XCTAssertEqual(reload?.keyEquivalentModifierMask, .command, "KBD-02 modifier is .command only")
@@ -93,12 +87,22 @@ final class MenuStructureTests: XCTestCase {
         _ = install()
         let formatSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Format" })?.submenu
         XCTAssertNotNil(formatSubmenu, "Format submenu must exist (MENU-02)")
-        XCTAssertEqual(formatSubmenu?.items.count, 16,
-                       "Format has 16 items: Bold, Italic, Underline, Strikethrough, Inline Code, Link, Bulleted List, Numbered List, Block Quote, Checklist, Toggle Completed, separator, Heading 1, Heading 2, Heading 3, Body")
+        XCTAssertEqual(formatSubmenu?.items.count, 19,
+                       "Format has 19 items: Bold, Italic, Underline, Strikethrough, Inline Code, Link, Bulleted List, Numbered List, Block Quote, Checklist, Toggle Completed, separator, Heading 1, Heading 2, Heading 3, Body, separator, Show Formatting, Focus Toolbar")
 
         let byTitle: (String) -> NSMenuItem? = { title in
             formatSubmenu?.items.first { $0.title == title }
         }
+
+        let toolbar = byTitle("Focus Toolbar")
+        XCTAssertEqual(toolbar?.keyEquivalent, "t")
+        XCTAssertEqual(toolbar?.keyEquivalentModifierMask, [.command, .option])
+        XCTAssertEqual(toolbar?.action, #selector(AppDelegate.focusToolbar(_:)))
+
+        let formatting = byTitle("Show Formatting")
+        XCTAssertEqual(formatting?.keyEquivalent, "f")
+        XCTAssertEqual(formatting?.keyEquivalentModifierMask, [.command, .shift])
+        XCTAssertEqual(formatting?.action, #selector(AppDelegate.showFormatting(_:)))
 
         let toggle = byTitle("Toggle Completed")
         XCTAssertEqual(toggle?.keyEquivalent, "\r")
@@ -194,7 +198,11 @@ final class MenuStructureTests: XCTestCase {
         _ = install()
         let noteSubmenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Note" })?.submenu
         XCTAssertNotNil(noteSubmenu, "Note submenu must exist (MENU-04)")
-        XCTAssertEqual(noteSubmenu?.items.count, 2, "Note has exactly 2 items: Pin (dynamic title), Delete")
+        XCTAssertEqual(noteSubmenu?.items.count, 4)
+        let browse = noteSubmenu?.item(withTitle: "Browse Notes")
+        XCTAssertEqual(browse?.action, #selector(AppDelegate.browseNotes(_:)))
+        XCTAssertEqual(browse?.keyEquivalent, "s")
+        XCTAssertEqual(browse?.keyEquivalentModifierMask, [.option, .command])
 
         let pin = noteSubmenu?.items[0]
         XCTAssertEqual(pin?.title, "Pin",

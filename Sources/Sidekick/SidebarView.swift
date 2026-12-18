@@ -8,9 +8,7 @@ struct SidebarView: View {
     @AppStorage(Defaults.sidebarWidth) private var sidebarWidth: Double = Double(PanelSizes.defaultSidebarWidth)
     @State private var showMissingFolderSheet = false
     @State private var createError: Bool = false
-    /// The delete whose undo bar has had its time; the delete itself can still be undone with ⌘Z.
-    @State private var undoBarTimedOut: UUID?
-    @State private var undoHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var panelController: PanelController? {
         (NSApp.delegate as? AppDelegate)?.panelController
@@ -38,10 +36,24 @@ struct SidebarView: View {
         // The sidebar's width depends on the panel's width: a narrow panel takes room from the sidebar, not the editor.
         GeometryReader { geometry in
             content(panelWidth: geometry.size.width)
+                .opacity(panelState.showingSettings ? 0 : 1)
+                .disabled(panelState.showingSettings || store.changingFolder)
+                .allowsHitTesting(!panelState.showingSettings)
+                // Scope visibility to this group so showing it does not also expose
+                // the offscreen library or controls behind the formatting menu.
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Workspace")
+                .accessibilityHidden(panelState.showingSettings)
+                .overlay {
+                    if panelState.showingSettings {
+                        SettingsView(store: store, panelState: panelState, back: { panelController?.closeSettings() })
+                            .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: panelState.showingSettings)
         }
     }
 
-    // The three buttons are grey, so the "Notes" label is the one thing that stands out here.
     private func header(compact: Bool, overlay: Bool) -> some View {
         HStack(spacing: 0) {
             if overlay {
@@ -51,15 +63,21 @@ struct SidebarView: View {
             }
             if !compact {
                 Text("Notes")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.primary)
+                    .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
-            if overlay && !panelState.searchVisible {
-                Button { panelController?.beginSearch() } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 26, height: 26)
-                }.buttonStyle(.borderless).help("Find (⌘F)").accessibilityLabel("Find")
+            Button { panelController?.beginSearch(allNotes: true) } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Search All Notes")
+            .accessibilityLabel("Search All Notes")
+            if compact { Spacer(minLength: 0) }
             SettingsButton()
                 .foregroundStyle(.secondary)
             if compact { Spacer(minLength: 0) }
@@ -80,23 +98,38 @@ struct SidebarView: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(Color.accentColor)
-            .help("New Note (⌘N)")
+            .help("New Note (⌘T)")
             .accessibilityLabel("New Note")
             if compact { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, compact ? 6 : 12)
+        .padding(.vertical, 8)
+    }
+
+    // A click outside Aa dismisses it without changing the note or moving the caret.
+    @ViewBuilder private var formattingDismissal: some View {
+        if panelState.formatting != nil {
+            Color.clear.contentShape(Rectangle()).onTapGesture { panelState.formatting = nil }
+                .accessibilityHidden(true)
+        }
     }
 
     private func content(panelWidth: CGFloat) -> some View {
         let layout = panelState.layout(at: panelWidth)
         let split = layout == .split
-        let overlay = !split && panelState.showingLibrary
+        let results = panelState.results(in: store)
+        let preview = !split && panelState.showingResultList ? nil : panelState.preview(in: store)
+        let overlay = !split && panelState.showingLibrary && preview == nil
         let width = split ? min(panelWidth - 300, PanelSizes.sidebarWidth(wanted: sidebarWidth, panelWidth: panelWidth)) : panelWidth
-        let compact = width < 150
+        let compact = width < 172
+        // Search replaces its preview immediately as the query changes.
+        let slide = layout == .compact && !panelState.searchVisible && !Glide.reduced(reduceMotion)
+        let motion = slide ? Glide.animation(reduceMotion: reduceMotion) : nil
         return VStack(spacing: 0) {
             if panelState.searchVisible {
                 NoteSearchBar(state: panelState, store: store)
+                    .accessibilityHidden(panelState.formatting != nil)
+                    .overlay { formattingDismissal }
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 1)
                     }
@@ -109,51 +142,97 @@ struct SidebarView: View {
                     } else {
                         EmptyStateView(symbol: "sidebar.left", title: "No Note Selected",
                                        message: "Choose an existing note or start a new one.",
-                                       action: (label: split ? "New Note (⌘N)" : "Show Notes", perform: {
+                                       action: (label: split ? "New Note (⌘T)" : "Show Notes", perform: {
                                            if split { createNote() } else { panelState.showingLibrary = true }
                                        }))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(.textBackgroundColor))
-                .opacity(overlay ? 0 : 1)
-                .allowsHitTesting(!overlay)
-                .accessibilityHidden(overlay)
+                // Leave the native scroll view in place. Moving its backing layer while
+                // swapping text storage can leave a stale region below a shorter note.
+                .opacity(preview != nil || (overlay && !slide) ? 0 : 1)
+                .animation(motion) { pane in
+                    pane.opacity(overlay && slide ? 0 : 1)
+                }
+                .disabled(overlay || preview != nil)
+                .allowsHitTesting(!overlay && preview == nil)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Note editor")
+                .accessibilityHidden(overlay || preview != nil)
+                .overlay {
+                    if let preview {
+                        SearchPreviewView(note: preview, query: panelState.libraryQuery,
+                                          originalTitle: preview.id == selectedNote?.id ? nil : selectedNote?.title,
+                                          showList: split ? nil : { panelState.showingResultList = true },
+                                          cancel: { panelController?.closeSearch() },
+                                          open: { panelController?.openSearchResult(preview.id) })
+                    }
+                }
                 .padding(.leading, split ? width : 0)
 
                 ZStack {
                     SidebarSurface()
                     VStack(spacing: 0) {
-                        header(compact: compact, overlay: overlay)
+                        if !panelState.searchingLibrary {
+                            header(compact: compact, overlay: overlay)
+                        } else if !results.isEmpty {
+                            HStack {
+                                Text("Results").font(.system(size: 15, weight: .bold))
+                                Spacer(minLength: 2)
+                                if !split && panelState.showingResultList {
+                                    Button { panelState.showingResultList = false } label: {
+                                        Label("Preview", systemImage: "eye").font(.system(size: 12, weight: .medium))
+                                    }
+                                    .buttonStyle(.plain).foregroundStyle(.tint)
+                                } else {
+                                    Text(results.count == 1 ? "1 note" : "\(results.count) notes")
+                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                                }
+                            }
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .padding(.horizontal, 12).frame(height: 42)
+                        }
                         NoteListView(store: store, selectedID: $panelState.selectedNoteID, query: Binding(get: { panelState.libraryQuery }, set: { panelState.searchQuery = $0 }),
                                      newFolderRequest: panelState.newFolderRequest, renamingFolder: $panelState.renamingFolder,
                                      openResult: { panelController?.openSearchResult($0) },
-                                     panelState: panelState)
+                                     panelState: panelState, resultsHidden: !split && preview != nil)
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Notes")
+                .accessibilityHidden((!split && !overlay) || panelState.formatting != nil)
                 .frame(width: width)
                 .overlay(alignment: .trailing) {
                     if split { sidebarDividerHandle(panelWidth: panelWidth) }
                 }
-                .opacity(split || overlay ? 1 : 0)
-                .accessibilityHidden(!split && !overlay)
+                .overlay { formattingDismissal }
+                .opacity(split || overlay || slide ? 1 : 0)
+                .geometryGroup()
+                .offset(x: slide && !overlay ? -panelWidth : 0)
+                .animation(motion, value: panelState.showingLibrary)
                 .allowsHitTesting(split || overlay)
             }
-            if let deleted = store.lastDeleted, deleted.id != undoBarTimedOut {
-                UndoDeleteBar(deleted: deleted) { undoLastDelete(store: store, panelState: panelState) }
-                    .onHover { undoHovered = $0 }
-                    .task(id: undoHovered ? nil : deleted.id) {
-                        guard !undoHovered else { return }
-                        try? await Task.sleep(for: UndoDeleteBar.shownFor)
-                        if !Task.isCancelled { undoBarTimedOut = deleted.id }
-                    }
-            }
         }
-        .onChange(of: store.lastDeleted?.id) { _, id in
-            if id == nil { undoBarTimedOut = nil; undoHovered = false }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if let id = panelState.deleteToastID {
+                    UndoDeleteToast(undo: {
+                        guard panelState.newestDeleteID == id else { return }
+                        undoLastDelete(store: store, panelState: panelState)
+                    }, dismiss: { panelState.dismissDeleteToast(for: id) })
+                    .id(id)
+                    .transition(Glide.reduced(reduceMotion) ? .opacity : .opacity.combined(with: .offset(y: 8)))
+                }
+            }
+            .animation(Glide.animation(reduceMotion: reduceMotion), value: panelState.deleteToastID)
+            .padding(.bottom, overlay ? 14 : 50)
+        }
+        .onChange(of: panelState.pendingDeleteID) { _, id in
+            panelController?.presentDeleteConfirmation(for: id)
         }
         .onChange(of: split) { _, isSplit in
-            panelState.showingLibrary = !isSplit && ((panelState.searchFocused && panelState.searchScope == .all) || panelState.renamingFolder != nil)
+            panelState.showingLibrary = !isSplit && (panelState.libraryFocus != nil || (panelState.searchFocused && panelState.searchScope == .all) || panelState.renamingFolder != nil)
         }
         .alert("Sidekick couldn’t complete the action", isPresented: Binding(
             get: { panelState.problem != nil }, set: { if !$0 { panelState.problem = nil } })) {
@@ -186,6 +265,8 @@ struct SidebarView: View {
         }
         // A note selected outside the search results (a new note, a delete's successor) must show in the sidebar.
         .onChange(of: panelState.selectedNoteID) { _, id in
+            panelState.dismissEditorControls()
+            panelState.pendingDeleteID = nil
             guard let id, !NoteSearch.terms(panelState.libraryQuery).isEmpty,
                   !NoteSearch.results(store.notes, query: panelState.searchQuery).contains(where: { $0.id == id })
             else { return }
@@ -194,16 +275,16 @@ struct SidebarView: View {
         .onChange(of: store.folderMissing) { _, missing in
             if missing { showMissingFolderSheet = true }
         }
-        // store.notes is empty on first appearance because
-        // applicationDidFinishLaunching kicks off reload() in a detached
-        // Task. Without this, the last selected note can never be restored —
-        // the onAppear contains(where:) check already failed against an
-        // empty array. Restore on the first non-empty publish.
+        // A manual summon can race the initial scan. Restore on the first non-empty publish.
         // Guard relaxed to also reassign when selectedID references a
         // UUID no longer in newNotes (post-delete or post-external-deletion
-        // reconcile). Belt-and-suspenders on top of the NoteRowView delete
-        // action's successor write — covers external deletions via watcher.
-        .onChange(of: store.notes) { _, newNotes in
+        // reconcile). This also covers external deletions via the folder watcher.
+        .onChange(of: store.notes) { oldNotes, newNotes in
+            // A rename, move or external deletion must not leave the question pointing to another file.
+            if let id = panelState.pendingDeleteID,
+               oldNotes.map(\.filename) != newNotes.map(\.filename) || !newNotes.contains(where: { $0.id == id }) {
+                panelState.pendingDeleteID = nil
+            }
             let isStale = panelState.selectedNoteID != nil && !newNotes.contains(where: { $0.id == panelState.selectedNoteID })
             guard panelState.selectedNoteID == nil || isStale else { return }
             if !newNotes.isEmpty {
@@ -306,7 +387,7 @@ struct SidebarSurface: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-/// Opens the Settings window.
+/// Opens Settings inside the panel.
 struct SettingsButton: View {
     var body: some View {
         Button {

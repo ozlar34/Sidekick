@@ -27,6 +27,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     var armedTyping: (location: Int, attributes: [NSAttributedString.Key: Any])?
     /// Called on Shift-Tab at offset 0.
     var onShiftTabAtStart: (() -> Void)?
+    weak var selectionBubble: SelectionBubbleState?
     /// Opens the address of a link or pill on Cmd+click. Tests replace it; the app hands it to the system
     /// (every scheme passes).
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -123,17 +124,27 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         guard let storage = textStorage, storage.length > 0 else { return }
         let ns = storage.string as NSString
         var changes: [(NSRange, NSParagraphStyle)] = []
-        for (i, para) in NoteBuffer.paragraphRanges(in: ns).enumerated() where para.location < ns.length {
+        let paragraphs = NoteBuffer.paragraphRanges(in: ns)
+        for (i, para) in paragraphs.enumerated() where para.location < ns.length {
             if let r = range, NSMaxRange(para) + 1 < r.location - 1 || para.location > NSMaxRange(r) + 1 { continue }
             let kind = NoteBuffer.kind(fromAttribute: storage.attribute(.noteBlockKind, at: para.location, effectiveRange: nil))
-            let wanted: NSParagraphStyle
+            var wanted: NSParagraphStyle
             switch kind {
             case .numbered: wanted = NoteBuffer.paragraphStyle(for: kind, numberText: literalMarker(ofBlock: i))
             case .bullet: wanted = NoteBuffer.paragraphStyle(for: kind, bulletOffset: bulletOffset(at: i))
+            case .checklist: wanted = NoteBuffer.paragraphStyle(for: kind)
             default: continue
             }
+            // Separate a list from its introduction without adding space between items or after a blank line.
+            if i > 0, paragraphs[i - 1].length > 0 {
+                let previous = self.kind(of: paragraphs[i - 1])
+                if previous == .paragraph || previous == .quote, let first = wanted.mutableCopy() as? NSMutableParagraphStyle {
+                    first.paragraphSpacingBefore = 10
+                    wanted = first
+                }
+            }
             let current = storage.attribute(.paragraphStyle, at: para.location, effectiveRange: nil) as? NSParagraphStyle
-            if current?.firstLineHeadIndent != wanted.firstLineHeadIndent {
+            if current?.firstLineHeadIndent != wanted.firstLineHeadIndent || current?.paragraphSpacingBefore != wanted.paragraphSpacingBefore {
                 changes.append((NSRange(location: para.location, length: min(para.length + 1, ns.length - para.location)), wanted))
             }
         }
@@ -141,6 +152,19 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         storage.beginEditing()
         for (r, style) in changes { storage.addAttribute(.paragraphStyle, value: style, range: r) }
         storage.endEditing()
+    }
+
+    private(set) var isSearchPreview = false
+    var isCovered = false
+    override var canBecomeKeyView: Bool { !isCovered && !isSearchPreview && super.canBecomeKeyView }
+
+    static func makeSearchPreview() -> NoteTextView {
+        let tv = make()
+        tv.isSearchPreview = true
+        tv.isEditable = false
+        tv.isSelectable = false
+        tv.allowsUndo = false
+        return tv
     }
 
     static func make() -> NoteTextView {
@@ -171,7 +195,8 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         isAutomaticDataDetectionEnabled = false
         isAutomaticTextCompletionEnabled = false
         isAutomaticLinkDetectionEnabled = false
-        textContainerInset = NSSize(width: 14, height: 14)
+        // TextKit adds the fragment padding on both edges of the text container.
+        textContainerInset = NSSize(width: NoteBuffer.editorMargin - (textContainer?.lineFragmentPadding ?? 0), height: 16)
         insertionPointColor = NSColor.textColor
         backgroundColor = NSColor.textBackgroundColor
         drawsBackground = true
@@ -191,14 +216,18 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         }
         completeTypedURLAtCaret()
         linkField?.dismiss()
+        stopTaskAnimation()
         content.savedSelection = selectedRange()
         content.savedScrollOrigin = visibleRect.origin
         armedTyping = nil
+        content.onReload = nil
         content.storage.delegate = nil
+        updateCopyButtons([])
         content = new
         pendingStyleRange = nil
         NoteTextEngine.show(new.storage, in: self)
         new.storage.delegate = self
+        new.onReload = { [weak self] in self?.refreshAfterReload() }
         isEditable = new.isEditable
         refreshTableFit()
         NoteTextEngine.setTailKind(new.tailKind, in: self)
@@ -213,9 +242,15 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
 
     /// Replaces the whole note from markdown (reload). Not an undo step: history is cleared.
     func load(markdown: String) {
+        content.reload(markdown: markdown)
+    }
+
+    /// The file watcher can reload the same content without switching the editor to a new note.
+    private func refreshAfterReload() {
+        updateCopyButtons([])
         typedURLCaret = nil
         linkField?.dismiss()
-        content.reload(markdown: markdown)
+        stopTaskAnimation()
         NoteTextEngine.setTailKind(content.tailKind, in: self)
         refreshListGutters(in: nil)
         refreshTableFit()
@@ -255,10 +290,29 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         storage.beginEditing()
         NoteBuffer.restyle(storage, edited: range)
         storage.endEditing()
-        refreshTableFit()
     }
 
     private var fittingTables = false
+    private var copyButtons: [CodeCopyButton] = []
+
+    override func layout() {
+        super.layout()
+        NoteTextEngine.positionCopyButtons(copyButtons, in: self)
+    }
+
+    private func updateCopyButtons(_ ranges: [NSRange]) {
+        guard !isSearchPreview, !ranges.isEmpty || !copyButtons.isEmpty else { return }
+        while copyButtons.count > ranges.count { copyButtons.removeLast().removeFromSuperview() }
+        for (index, range) in ranges.enumerated() {
+            if index == copyButtons.count {
+                let button = CodeCopyButton()
+                addSubview(button)
+                copyButtons.append(button)
+            }
+            copyButtons[index].configure(for: range)
+        }
+        needsLayout = true
+    }
 
     private func refreshTableFit() {
         guard !fittingTables, let storage = textStorage, let tc = textContainer else { return }
@@ -269,8 +323,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
         fittingTables = true
         defer { fittingTables = false }
         storage.beginEditing()
-        let needed = NoteBuffer.fitTables(storage, available: viewport - margin)
+        let (needed, fences) = NoteBuffer.fitTables(storage, available: viewport - margin, progress: content.progress)
         storage.endEditing()
+        updateCopyButtons(fences)
         if scroll?.hasHorizontalScroller == true, abs(frame.width - (needed + margin)) > 0.1 {
             super.setFrameSize(NSSize(width: needed + margin, height: frame.height))
         }
@@ -287,6 +342,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func didChangeText() {
         clearSearchHighlight()
         super.didChangeText()
+        stopTaskAnimation()
         let edited = pendingStyleRange
         dismissIdleLinkCard()
         // Only typing sets it again (after this call): undo, redo, a format command or a removed link never do.
@@ -298,8 +354,11 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
            undoManager?.isUndoing != true, undoManager?.isRedoing != true {
             tailKind = .paragraph
         }
+        let previous = content.progress
         content.storageDidChange()
         refreshListGutters(in: edited)
+        refreshTableFit()
+        if previous != content.progress { needsDisplay = true }
         NoteTextEngine.setTailKind(content.tailKind, in: self)
         refreshTailTypingAttributes()
         refreshFoundLinks()
@@ -311,7 +370,10 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func setFrameSize(_ newSize: NSSize) {
         let old = frame.width
         super.setFrameSize(newSize)
-        if newSize.width != old { refreshTableFit() }
+        if newSize.width != old {
+            refreshTableFit()
+            selectionBubble?.viewportChanged()
+        }
         refreshHover()
     }
 
@@ -336,6 +398,7 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         let old = selectedRange()
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if !stillSelectingFlag && !formatStateSuspended { selectionBubble?.schedule() }
         if selectedRange() != old { dismissIdleLinkCard() }
         if let armed = armedTyping, selectedRange().length > 0 || selectedRange().location != armed.location { armedTyping = nil }
         refreshTailTypingAttributes()
@@ -657,6 +720,9 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
 
     /// A click on a drawn checkbox toggles it (and does nothing else). Every other click is native.
     override func mouseDown(with event: NSEvent) {
+        guard !isSearchPreview else { return }
+        selectionBubble?.beginMouseSelection()
+        defer { selectionBubble?.endMouseSelection() }
         // Cmd+click opens a link, a pill or a found address and leaves the caret alone; a plain click is native
         // (it places the caret).
         let point = convert(event.locationInWindow, from: nil)
@@ -704,11 +770,73 @@ final class NoteTextView: NSTextView, NSTextStorageDelegate, NSViewToolTipOwner 
     private func toggleCheckbox(at start: Int, checked: Bool) {
         let new = BlockKind.checklist(checked: !checked)
         guard let (_, para) = paragraph(at: start) else { return }
-        if para.length == 0 && !hasTerminator(para) { return changeTailKind(new) }
+        if para.length == 0 && !hasTerminator(para) {
+            stopTaskAnimation()
+            changeTailKind(new)
+            animateTask(at: start, completing: !checked)
+            return
+        }
         let sel = selectedRange()
         let whole = NSRange(location: para.location, length: para.length + (hasTerminator(para) ? 1 : 0))
+        let previous = content.progress
         replace(whole, with: slice(whole, as: new), caret: sel.location)
         setSelectedRange(sel)
+        if kind(of: para) == new {
+            animateTask(at: start, completing: !checked, previous: previous)
+        }
+    }
+
+    private var taskAnimation: Task<Void, Never>?
+    private(set) var animatedTask: (start: Int, fill: CGFloat)?
+    private(set) var animatedProgress: (start: Int, fraction: CGFloat, pulse: CGFloat)?
+
+    private func stopTaskAnimation() {
+        guard let taskAnimation else { return }
+        taskAnimation.cancel()
+        self.taskAnimation = nil
+        animatedTask = nil
+        animatedProgress = nil
+        needsDisplay = true
+    }
+
+    private func animateTask(at start: Int, completing: Bool, previous: ChecklistProgress? = nil) {
+        guard window != nil, !Glide.reduced(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) else { return }
+        var progress: (start: Int, from: CGFloat, to: CGFloat, dirty: NSRect)?
+        if let previous, let index = content.progress.changedSection(since: previous),
+           let old = previous.sections[index], let current = content.progress.sections[index] {
+            let paragraphs = NoteBuffer.paragraphRanges(in: string as NSString)
+            if paragraphs.indices.contains(index) {
+                let heading = paragraphs[index].location
+                let line = NoteTextEngine.caretRect(in: self, at: heading)
+                let rect = NSRect(x: 0, y: line.minY - 5, width: bounds.width, height: line.height + 10)
+                progress = (heading, old.fraction, current.fraction, rect)
+                animatedProgress = (heading, old.fraction, 0)
+            }
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        let line = NoteTextEngine.caretRect(in: self, at: start)
+        let dirty = NSRect(x: 0, y: line.minY - 3, width: NoteBuffer.editorMargin + NoteBuffer.indent(for: .checklist(checked: false)), height: line.height + 6)
+        animatedTask = (start, completing ? 0 : 1)
+        taskAnimation = Task { @MainActor [weak self] in
+            while !Task.isCancelled, let self {
+                let t = min(1, (ProcessInfo.processInfo.systemUptime - began) / Glide.duration)
+                let eased = 1 - pow(1 - t, 3)
+                self.animatedTask = (start, completing ? eased : 1 - eased)
+                self.setNeedsDisplay(dirty)
+                if let progress {
+                    let fraction = progress.from + (progress.to - progress.from) * eased
+                    self.animatedProgress = (progress.start, fraction, progress.to == 1 ? sin(.pi * t) : 0)
+                    self.setNeedsDisplay(progress.dirty)
+                }
+                if t >= 1 {
+                    self.animatedProgress = nil
+                    self.animatedTask = nil
+                    self.taskAnimation = nil
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
     }
 
     override func insertBacktab(_ sender: Any?) {

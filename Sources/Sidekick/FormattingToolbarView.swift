@@ -15,69 +15,219 @@ struct FormattingToolbarView: View {
     /// headings have their own value (`activeHeadingLevel`).
     internal enum LinePrefix { case bullet, numbered, checklist, blockquote }
 
+    @ObservedObject var panelState: PanelState
     let perform: (NoteFormatCommand) -> Void
-    /// Heading level (1-3) of the caret's line, or nil for a line that is not a heading.
-    var activeHeadingLevel: Int? = nil
-    /// Block kind of the caret's line, or nil for plain lines.
-    var activeLinePrefix: LinePrefix? = nil
-    /// Inline styles active at the caret or on the whole selection (armed styles included).
-    var activeInlineKinds: Set<InlineKind> = []
+    let checklistActive: Bool
+    let toggleFormatting: (Bool) -> Void
+    let link: () -> Void
+    let canLink: Bool
+    let layout: PanelState.Layout
+    let toggleSidebar: () -> Void
+    let addNote: () -> Void
+    let toggleSearch: () -> Void
 
-    var link: () -> Void = {}
-    var canLink = false
-    var layout: PanelState.Layout = .split
-    var toggleSidebar: () -> Void = {}
-    var addNote: (() -> Void)?
+    @AccessibilityFocusState private var accessible: EditorTool?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var popoverShown = false
+    private var order: [EditorTool] { EditorTool.order(layout: layout, canLink: canLink) }
 
     var body: some View {
-        HStack(spacing: 2) {
-            FormatPopoverTrigger(isOpen: $popoverShown)
-                .popover(isPresented: $popoverShown, arrowEdge: .top) {
-                    FormattingPopoverView(
-                        perform: perform,
-                        activeHeadingLevel: activeHeadingLevel,
-                        activeLinePrefix: activeLinePrefix,
-                        activeInlineKinds: activeInlineKinds,
-                        dismiss: { popoverShown = false }
-                    )
+        HStack(spacing: 4) {
+            HStack(spacing: 3) {
+                button(.formatting, selected: panelState.formatting != nil) {
+                    Text("Aa").font(.system(size: 15, weight: .semibold)).frame(width: 34)
                 }
-
-            // Apple Notes places the checklist button immediately right of
-            // the "Aa" trigger — single tap, no popover. ⌘⇧L parity (an
-            // explicit modifier mask via the menu equivalent in AppDelegate).
-            FormatButton(
-                systemName: "checklist",
-                tooltip: "Checklist (⌘⇧L)",
-                accessibilityLabel: "Checklist",
-                isActive: activeLinePrefix == .checklist
-            ) { perform(.checklist) }
-
-            FormatButton(systemName: "link", tooltip: canLink ? "Edit link (⌘K)" : "Select text or place the caret in a link",
-                         accessibilityLabel: "Link", isActive: false, action: link)
-                .disabled(!canLink).opacity(canLink ? 1 : 0.45)
-            FormatButton(systemName: "magnifyingglass", tooltip: "Find (⌘F or ⌃F)", accessibilityLabel: "Find",
-                         isActive: false) { (NSApp.delegate as? AppDelegate)?.panelController.beginSearch() }
-            Spacer()
-            if let addNote {
-                FormatButton(systemName: "plus", tooltip: "New Note (⌘N)", accessibilityLabel: "New Note",
-                             isActive: false, action: addNote)
+                button(.checklist, selected: checklistActive) {
+                    Image(systemName: "checklist").frame(width: 31)
+                }
+                button(.link) { Image(systemName: "link").frame(width: 31) }
+                    .disabled(!canLink)
             }
-            // Keep the toggle at the trailing edge in both states, even when New Note appears.
-            if let label = layout.sidebarAction {
-                FormatButton(systemName: "sidebar.left", tooltip: label, accessibilityLabel: label,
-                             isActive: layout == .focused, action: toggleSidebar)
+
+            Divider().frame(height: 16).padding(.horizontal, 4)
+
+            button(.find, selected: panelState.searchVisible) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                    Text("Find").font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 8)
             }
+
+            Spacer(minLength: 0)
+            if layout != .split {
+                button(.newNote) { Image(systemName: "plus").frame(width: 31) }
+            }
+            if layout.sidebarAction != nil {
+                button(.sidebar, selected: layout == .focused) {
+                    Image(systemName: "sidebar.left").frame(width: 31)
+                }
+            }
+        }
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 42)
+        .background(PanelBarSurface())
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Editor toolbar")
+        .accessibilityHint("Press Option Command T to browse tools. Escape returns to the note.")
+        .overlayPreferenceValue(ToolAnchor.self) { anchor in
+            if let anchor, let tool = panelState.toolbarFocus {
+                GeometryReader { proxy in
+                    let center = proxy[anchor].midX
+                    let width = proxy.size.width
+                    hint(tool)
+                        .visualEffect { content, geometry in
+                            let size = geometry.size
+                            let x = EditorTool.hintOrigin(center: center, width: size.width, available: width)
+                            return content.offset(x: x, y: -size.height - 7)
+                        }
+                        .id(tool)
+                        .transition(.opacity.combined(with: .offset(y: 3)))
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .animation(Glide.animation(reduceMotion: reduceMotion), value: tool)
+            }
+        }
+        .onReceive(panelState.toolbarKeys, perform: navigate)
+        .onChange(of: panelState.toolbarFocus) { _, tool in accessible = tool }
+        .onChange(of: order) { _, tools in
+            if let focus = panelState.toolbarFocus, !tools.contains(focus) { panelState.toolbarFocus = nil }
+        }
+    }
+
+    private func button<Label: View>(_ tool: EditorTool, selected: Bool = false,
+                                     @ViewBuilder label: () -> Label) -> some View {
+        let focused = panelState.toolbarFocus == tool
+        let info = tool.info(layout: layout, searching: panelState.searchVisible)
+        return Button(action: { activate(tool, keyboard: false) }, label: label)
+            .buttonStyle(PanelButtonStyle(selected: selected, prominent: tool == .newNote))
+            .accessibilityLabel(info.name)
+            .accessibilityFocused($accessible, equals: tool)
+            .help(help(for: tool, info: info))
+            .accessibilityHint(accessibleHelp(for: tool, info: info))
+            .controlOutline(focused)
+            .anchorPreference(key: ToolAnchor.self, value: .bounds) { focused ? $0 : nil }
+    }
+
+    private func help(for tool: EditorTool, info: EditorTool.Info) -> String {
+        switch tool {
+        case .link: canLink ? "Edit link (⌘K)" : "Select text or place the caret in a link"
+        case .find: panelState.searchVisible ? "Close Find (Esc)" : "Find (⌘F or ⌃F)"
+        default: info.help
+        }
+    }
+
+    private func accessibleHelp(for tool: EditorTool, info: EditorTool.Info) -> String {
+        if tool == .link && !canLink { return help(for: tool, info: info) }
+        if tool == .find && panelState.searchVisible { return "Closes the search bar." }
+        return info.shortcut.map(shortcutHint) ?? ""
+    }
+
+    private func hint(_ tool: EditorTool) -> some View {
+        let info = tool.info(layout: layout, searching: panelState.searchVisible)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 11) {
+            Text(info.name)
+            if let shortcut = info.shortcut {
+                Text(shortcut).foregroundStyle(.primary.opacity(0.75)).tracking(1)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .fixedSize()
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(.regularMaterial, in: shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.13)))
+        .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityHidden(true)
+    }
+
+    private func navigate(_ key: ControlKey) {
+        guard let current = panelState.toolbarFocus else { return }
+        let target = key.target(in: order, from: current)
+        if key == .activate {
+            guard let target else { panelState.toolbarFocus = nil; return }
+            activate(target, keyboard: true)
+        } else {
+            panelState.toolbarFocus = target
+        }
+    }
+
+    private func activate(_ tool: EditorTool, keyboard: Bool) {
+        // Assistive actions can activate a button without a preceding mouse down.
+        if panelState.toolbarFocus != nil { panelState.toolbarFocus = nil }
+        switch tool {
+        case .formatting: toggleFormatting(keyboard)
+        case .checklist: perform(.checklist)
+        case .link: link()
+        case .find: toggleSearch()
+        case .newNote: addNote()
+        case .sidebar: toggleSidebar()
         }
     }
 }
 
-/// Single toolbar button — 28×28 hit target with rounded-rect background that
+private struct ToolAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let anchor = nextValue() { value = anchor }
+    }
+}
+
+extension Color {
+    /// Preserve the user's accent while keeping small labels readable on a tinted surface.
+    static func panelAction(in colorScheme: ColorScheme) -> Color {
+        let accent = NSColor.controlAccentColor
+        let dark = colorScheme == .dark
+        return Color(accent.blended(withFraction: dark ? 0.45 : 0.2, of: dark ? .white : .black) ?? accent)
+    }
+}
+
+/// A subtle shared surface for the two bars framing the note.
+struct PanelBarSurface: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Color(.textBackgroundColor).overlay(Color.primary.opacity(scheme == .dark ? 0.045 : 0.035))
+    }
+}
+
+/// Selection and emphasis are independent. New Note is tinted but never a selected tool.
+struct PanelButtonStyle: ButtonStyle {
+    var selected = false
+    var prominent = false
+    var height: CGFloat = 30
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tinted = selected || prominent
+        let fill = tinted ? Color.accentColor : Color.primary
+        let feedback = configuration.isPressed ? 0.13 : (hovered && enabled ? 0.07 : 0)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        configuration.label
+            .foregroundStyle(tinted ? Color.panelAction(in: colorScheme) : Color.primary)
+            .frame(height: height)
+            .background(fill.opacity((tinted ? 0.13 : 0) + feedback), in: shape)
+            .overlay(shape.strokeBorder(fill.opacity(selected ? 0.2 : 0)))
+            .opacity(enabled ? 1 : 0.38)
+            .contentShape(Rectangle())
+            .animation(Glide.animation(reduceMotion: reduceMotion), value: hovered)
+            .onHover { hovered = $0 }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Compact button for the formatting popover and floating selection toolbar — 28×28 hit target with rounded-rect background that
 /// shows hover (subtle gray) and active (accent-tinted) states. Plain button
 /// style so the background is fully under our control; borderless was leaving
 /// the button feeling dead with no hover affordance, which hurt discoverability.
-private struct FormatButton: View {
+struct FormatButton: View {
     let systemName: String
     let tooltip: String
     let accessibilityLabel: String
@@ -90,6 +240,7 @@ private struct FormatButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
                 .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
@@ -101,6 +252,7 @@ private struct FormatButton: View {
         .buttonStyle(.plain)
         .help(tooltip)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .onHover { isHovered = $0 }
     }
 
@@ -111,197 +263,192 @@ private struct FormatButton: View {
     }
 }
 
-/// "Aa" trigger button — the only control that lives on the toolbar bar
-/// itself. Clicking it opens the formatting popover. Visual treatment
-/// mirrors `FormatButton` (28pt height, 6pt corner, hover background) so
-/// the toolbar reads as one button family — the only difference is the
-/// glyph: a styled "Aa" text mark instead of an SF Symbol, matching Apple
-/// Notes' custom mark.
-private struct FormatPopoverTrigger: View {
-    @Binding var isOpen: Bool
+/// The keyboard and the visible rows share this order. A checkmark continues to
+/// describe the document while the user moves the outline between commands.
+struct FormattingMenuState: Equatable {
+    static let inline: [NoteFormatCommand] = [.bold, .italic, .underline, .strikethrough, .code]
+    static let headings: [NoteFormatCommand] = [.heading(1), .heading(2), .heading(3), .heading(nil)]
+    static let blocks: [NoteFormatCommand] = [.bullet, .numbered, .quote, .checklist, .rule]
+    static let order = inline + headings + blocks
+    var focus: NoteFormatCommand?
 
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: { isOpen.toggle() }) {
-            Text("Aa")
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 36, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(backgroundColor)
-                        .animation(.easeOut(duration: 0.12), value: isHovered)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .help("Formatting")
-        .accessibilityLabel("Formatting")
-        .onHover { isHovered = $0 }
-    }
-
-    private var backgroundColor: Color {
-        if isOpen { return Color.accentColor.opacity(0.18) }
-        if isHovered { return Color.primary.opacity(0.07) }
-        return .clear
+    mutating func move(_ key: ControlKey) {
+        focus = key.target(in: Self.order, from: focus)
     }
 }
 
-private struct FormattingPopoverView: View {
-    let perform: (NoteFormatCommand) -> Void
-    let activeHeadingLevel: Int?
-    let activeLinePrefix: FormattingToolbarView.LinePrefix?
-    let activeInlineKinds: Set<FormattingToolbarView.InlineKind>
-    let dismiss: () -> Void
+extension NoteFormatCommand {
+    var shortcut: String? {
+        switch self {
+        case .bold: "⌘B"
+        case .italic: "⌘I"
+        case .underline: "⌘U"
+        case .strikethrough: "⇧⌘X"
+        case .code: "⌥⌘C"
+        case .heading(let level): "⌥⌘\(level ?? 0)"
+        case .bullet: "⇧⌘8"
+        case .numbered: "⇧⌘7"
+        case .quote: "⇧⌘9"
+        case .checklist: "⇧⌘L"
+        case .rule: nil
+        }
+    }
+
+    var accessibilityHint: String {
+        shortcut.map(shortcutHint) ?? "Insert a divider between paragraphs."
+    }
+}
+
+private extension NoteFormatCommand {
+    var label: String {
+        switch self {
+        case .bold: "Bold"
+        case .italic: "Italic"
+        case .underline: "Underline"
+        case .strikethrough: "Strikethrough"
+        case .code: "Inline Code"
+        case .heading(1): "Heading"
+        case .heading(2): "Subheading"
+        case .heading(nil): "Body"
+        case .heading: "Heading 3"
+        case .bullet: "Bulleted List"
+        case .numbered: "Numbered List"
+        case .quote: "Block Quote"
+        case .checklist: "Checklist"
+        case .rule: "Horizontal Rule"
+        }
+    }
+
+    var prefix: String {
+        switch self {
+        case .bullet: "•  "
+        case .numbered: "1.  "
+        case .quote: "❘  "
+        case .checklist: "□  "
+        case .rule: "—  "
+        default: ""
+        }
+    }
+
+    var font: Font {
+        switch self {
+        case .heading(1): .system(size: 17, weight: .semibold)
+        case .heading(2): .system(size: 15, weight: .semibold)
+        case .heading(3): .system(size: 14, weight: .medium)
+        default: .system(size: 13)
+        }
+    }
+}
+
+/// Keep the editor as first responder while browsing, so commands retain its selection and undo stack.
+struct FormattingPopoverView: View {
+    @ObservedObject var editor: EditorController
+    let focus: NoteFormatCommand?
+    let choose: (NoteFormatCommand) -> Void
+    @AccessibilityFocusState private var accessible: NoteFormatCommand?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Inline row — popover dismisses after each tap so it doesn't
-            // hide the text the user just formatted. Multi-format stacking
-            // is still possible via repeated keyboard shortcuts (⌘B / ⌘I /
-            // ⌘U / ⌘⇧X) which don't open the popover.
-            HStack(spacing: 2) {
-                FormatButton(
-                    systemName: "bold",
-                    tooltip: "Bold (⌘B)",
-                    accessibilityLabel: "Bold",
-                    isActive: activeInlineKinds.contains(.bold)
-                ) { perform(.bold); dismiss() }
-
-                FormatButton(
-                    systemName: "italic",
-                    tooltip: "Italic (⌘I)",
-                    accessibilityLabel: "Italic",
-                    isActive: activeInlineKinds.contains(.italic)
-                ) { perform(.italic); dismiss() }
-
-                FormatButton(
-                    systemName: "underline",
-                    tooltip: "Underline (⌘U)",
-                    accessibilityLabel: "Underline",
-                    isActive: activeInlineKinds.contains(.underline)
-                ) { perform(.underline); dismiss() }
-
-                FormatButton(
-                    systemName: "strikethrough",
-                    tooltip: "Strikethrough (⌘⇧X)",
-                    accessibilityLabel: "Strikethrough",
-                    isActive: activeInlineKinds.contains(.strikethrough)
-                ) { perform(.strikethrough); dismiss() }
-                FormatButton(systemName: "chevron.left.forwardslash.chevron.right",
-                             tooltip: "Inline Code (⌥⌘C)", accessibilityLabel: "Inline Code",
-                             isActive: activeInlineKinds.contains(.code)) { perform(.code); dismiss() }
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 2) {
+                        ForEach(FormattingMenuState.inline, id: \.self) { command in
+                            inlineButton(command)
+                                .controlOutline(focus == command)
+                                .accessibilityFocused($accessible, equals: command)
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 6)
+                    Divider()
+                    rows(FormattingMenuState.headings)
+                    Divider()
+                    rows(FormattingMenuState.blocks)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-
-            Divider()
-
-            // Paragraph styles — single pick, dismisses popover after tap.
-            VStack(spacing: 2) {
-                ParagraphStyleRow(
-                    label: "Heading",
-                    labelFont: .system(size: 17, weight: .semibold),
-                    isActive: activeHeadingLevel == 1
-                ) { perform(.heading(1)); dismiss() }
-
-                ParagraphStyleRow(
-                    label: "Subheading",
-                    labelFont: .system(size: 15, weight: .semibold),
-                    isActive: activeHeadingLevel == 2
-                ) { perform(.heading(2)); dismiss() }
-
-                ParagraphStyleRow(label: "Heading 3", labelFont: .system(size: 14, weight: .medium),
-                                  isActive: activeHeadingLevel == 3) { perform(.heading(3)); dismiss() }
-                ParagraphStyleRow(
-                    label: "Body",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: activeHeadingLevel == nil
-                ) { perform(.heading(nil)); dismiss() }
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: focus, initial: true) { _, value in
+                accessible = value
+                if let value { reader.scrollTo(value) }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
-
-            Divider()
-
-            // List + quote types — visual marker baked into the row label
-            // so the user sees what the prefix will look like.
-            VStack(spacing: 2) {
-                ParagraphStyleRow(
-                    label: "•  Bulleted List",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: activeLinePrefix == .bullet
-                ) { perform(.bullet); dismiss() }
-
-                ParagraphStyleRow(
-                    label: "1.  Numbered List",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: activeLinePrefix == .numbered
-                ) { perform(.numbered); dismiss() }
-
-                ParagraphStyleRow(
-                    label: "❘  Block Quote",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: activeLinePrefix == .blockquote
-                ) { perform(.quote); dismiss() }
-
-                ParagraphStyleRow(
-                    label: "□  Checklist",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: activeLinePrefix == .checklist
-                ) { perform(.checklist); dismiss() }
-
-                // One-shot insert — no toggle-off path (a thematic break has
-                // no "active" state to highlight; clicking always emits one).
-                ParagraphStyleRow(
-                    label: "—  Horizontal Rule",
-                    labelFont: .system(size: 13, weight: .regular),
-                    isActive: false
-                ) { perform(.rule); dismiss() }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
         }
         .frame(width: 240)
+        .frame(maxHeight: 340)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.1)))
+        .background(alignment: .bottomLeading) {
+            Rectangle().fill(.regularMaterial).frame(width: 13, height: 13)
+                .rotationEffect(.degrees(45)).offset(x: 12, y: 6)
+        }
+        .shadow(color: .black.opacity(0.17), radius: 9, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Formatting")
+        .accessibilityHint("Use the arrow keys to browse styles. Return applies a style. Escape returns to the note.")
+    }
+
+    private func inlineButton(_ command: NoteFormatCommand) -> some View {
+        let item: (String, FormattingToolbarView.InlineKind)
+        switch command {
+        case .bold: item = ("bold", .bold)
+        case .italic: item = ("italic", .italic)
+        case .underline: item = ("underline", .underline)
+        case .strikethrough: item = ("strikethrough", .strikethrough)
+        default: item = ("chevron.left.forwardslash.chevron.right", .code)
+        }
+        let tooltip = command.shortcut.map { "\(command.label) (\($0))" } ?? command.label
+        return FormatButton(systemName: item.0, tooltip: tooltip,
+                            accessibilityLabel: command.label, isActive: editor.activeInlineKinds.contains(item.1)) {
+            choose(command)
+        }
+        .accessibilityHint(command.accessibilityHint)
+    }
+
+    private func rows(_ commands: [NoteFormatCommand]) -> some View {
+        VStack(spacing: 2) {
+            ForEach(commands, id: \.self) { command in
+                ParagraphStyleRow(command: command, isActive: isActive(command)) { choose(command) }
+                    .controlOutline(focus == command)
+                    .accessibilityFocused($accessible, equals: command)
+            }
+        }
+        .padding(6)
+    }
+
+    private func isActive(_ command: NoteFormatCommand) -> Bool {
+        switch command {
+        case .heading(let level): editor.activeHeadingLevel == level && editor.activeLinePrefix == nil
+        case .bullet: editor.activeLinePrefix == .bullet
+        case .numbered: editor.activeLinePrefix == .numbered
+        case .quote: editor.activeLinePrefix == .blockquote
+        case .checklist: editor.activeLinePrefix == .checklist
+        default: false
+        }
     }
 }
 
-/// Single row in the paragraph-styles list. Leading 12pt slot reserved
-/// for a checkmark (rendered always, opacity-toggled by `isActive`) so
-/// active and inactive rows share a baseline — text doesn't shift when
-/// the active state moves between rows.
 private struct ParagraphStyleRow: View {
-    let label: String
-    let labelFont: Font
+    let command: NoteFormatCommand
     let isActive: Bool
     let action: () -> Void
-
-    @State private var isHovered = false
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.accentColor)
-                    .opacity(isActive ? 1 : 0)
-                    .frame(width: 12)
-                Text(label)
-                    .font(labelFont)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.tint).opacity(isActive ? 1 : 0).frame(width: 12)
+                Text(command.prefix + command.label).font(command.font)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
-                    .animation(.easeOut(duration: 0.12), value: isHovered)
-            )
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(.primary.opacity(hovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .accessibilityLabel(command.label)
+        .accessibilityHint(command.accessibilityHint)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .onHover { hovered = $0 }
     }
 }

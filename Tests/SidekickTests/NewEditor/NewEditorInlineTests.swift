@@ -255,9 +255,10 @@ final class NewEditorInlineTests: XCTestCase {
         XCTAssertNil(attrs(h, "plain")[.strikethroughStyle])
         XCTAssertTrue(traits("mono").contains(.fixedPitchFontMask))
         XCTAssertEqual(font("mono").pointSize, 13.5, accuracy: 0.01)
-        XCTAssertEqual(attrs(h, "mono")[.backgroundColor] as? NSColor, .quaternaryLabelColor)
+        XCTAssertNil(attrs(h, "mono")[.backgroundColor], "rounded fill is drawn behind native selection")
+        XCTAssertEqual((attrs(h, "mono")[.noteStyle] as? NoteRunStyle)?.code, true)
         XCTAssertNil(attrs(h, "plain")[.backgroundColor])
-        XCTAssertEqual(attrs(h, "lab")[.foregroundColor] as? NSColor, .linkColor)
+        XCTAssertEqual(attrs(h, "lab")[.foregroundColor] as? NSColor, NoteBuffer.linkInk)
         XCTAssertNil(attrs(h, "lab")[.underlineStyle], "a link is known by its colour; the underline is the user's mark")
         XCTAssertNil(attrs(h, "lab")[.link], "AppKit's own link handling is not used: a plain click places the caret")
         XCTAssertTrue(traits("bo").contains(.boldFontMask))
@@ -267,14 +268,14 @@ final class NewEditorInlineTests: XCTestCase {
     func testStrikethroughMarkAndCheckedItemCoexist() {
         let h = NewEditorHost(markdown: "- [x] aaa ~~bbb~~ ccc\n- [ ] ddd ~~eee~~\n")
         let struck = NSUnderlineStyle.single.rawValue
-        XCTAssertEqual(attrs(h, "aaa")[.strikethroughStyle] as? Int, struck)
+        XCTAssertNil(attrs(h, "aaa")[.strikethroughStyle], "completion does not imply a strikethrough")
         XCTAssertEqual(attrs(h, "bbb")[.strikethroughStyle] as? Int, struck)
         XCTAssertNil(attrs(h, "ddd")[.strikethroughStyle], "an open item is not struck")
         XCTAssertEqual(attrs(h, "eee")[.strikethroughStyle] as? Int, struck, "the mark stays on a non-checked item")
         let box = NoteTextEngine.markers(in: h.textView).first { if case .checkbox(checked: true) = $0.shape { return true } else { return false } }?.rect ?? .zero
         h.click(at: NSPoint(x: box.midX, y: box.midY))
-        XCTAssertNil(attrs(h, "aaa")[.strikethroughStyle], "unchecking removes the item's strike")
-        XCTAssertEqual(attrs(h, "bbb")[.strikethroughStyle] as? Int, struck, "but not the mark's")
+        XCTAssertNil(attrs(h, "aaa")[.strikethroughStyle])
+        XCTAssertEqual(attrs(h, "bbb")[.strikethroughStyle] as? Int, struck, "the explicit mark survives")
         XCTAssertNil(attrs(h, "ccc")[.strikethroughStyle])
     }
 
@@ -371,7 +372,7 @@ final class NewEditorInlineTests: XCTestCase {
 
         let lm = tv.layoutManager!
         let g = text.range(of: "google.com")
-        XCTAssertEqual(lm.temporaryAttribute(.foregroundColor, atCharacterIndex: g.location, effectiveRange: nil) as? NSColor, .linkColor)
+        XCTAssertEqual(lm.temporaryAttribute(.foregroundColor, atCharacterIndex: g.location, effectiveRange: nil) as? NSColor, NoteBuffer.linkInk)
         XCTAssertNil(lm.temporaryAttribute(.underlineStyle, atCharacterIndex: g.location, effectiveRange: nil), "the same look as a link")
         XCTAssertNil(lm.temporaryAttribute(.foregroundColor, atCharacterIndex: text.range(of: "README").location, effectiveRange: nil))
 

@@ -6,9 +6,18 @@ import SwiftUI
 /// Pure-function formatters for note row title + preview. Extracted so
 /// formatting can be unit-tested without SwiftUI view instantiation.
 enum NoteRowFormatting {
+    static let unsorted = "Unsorted"
+
+    /// A real folder called Unsorted is still a separate destination on disk.
+    static func location(_ folder: String?) -> String {
+        guard let folder else { return unsorted }
+        return folder.localizedCaseInsensitiveCompare(unsorted) == .orderedSame ? "\(folder) (folder)" : folder
+    }
+
     struct CompactTitle {
         let label: String
         let keyword: String
+        let datedLabel: String?
     }
 
     /// Only abbreviate shared whole words. Sorted neighbours give the longest shared
@@ -31,10 +40,25 @@ enum NoteRowFormatting {
             let word = suffix.prefix(while: { !$0.isWhitespace }).trimmingCharacters(in: .punctuationCharacters)
             let label = "\(first)… \(word)"
             if !word.isEmpty, label.count < title.count {
-                labels[title] = CompactTitle(label: label, keyword: word)
+                // Keep a useful subject for dated series, e.g. "Weekly review · 17".
+                var datedLabel: String?
+                if word.allSatisfy(\.isNumber), let dash = title.prefix(shared).firstIndex(where: { "–—".contains($0) }),
+                   let last = title[..<dash].split(whereSeparator: \.isWhitespace).last, last != first {
+                    datedLabel = "\(first) \(last) · \(word)"
+                }
+                labels[title] = CompactTitle(label: label, keyword: word, datedLabel: datedLabel)
             }
         }
         return labels
+    }
+
+    /// Browsing only needs the file timestamp. Search can fall back to a
+    /// short body preview when the title alone matched.
+    static func subtitle(for note: Note, searching: Bool, snippet: String?, now: Date) -> String? {
+        if searching {
+            return String((snippet ?? preview(for: note) ?? "Empty note").prefix(256))
+        }
+        return note.modified.map { formattedModifiedTime($0, now: now) }
     }
 
     /// The row's one-line preview: the first line of the note's text as the editor shows it (no markdown markers,
@@ -139,64 +163,75 @@ enum NoteRowFormatting {
     }
 }
 
+/// A separate cue from the open note's folder-colored stripe. The stroke stays
+/// visible even when the background tint is hard to distinguish.
+struct LibraryHighlight: ViewModifier {
+    let active: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let ring = dark ? Color(red: 0.54, green: 0.74, blue: 1) : Color(red: 0.10, green: 0.39, blue: 0.80)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        content
+            .background { shape.fill(Color.blue.opacity(active ? (dark ? 0.21 : 0.10) : 0)) }
+            .overlay {
+                shape.strokeBorder(contrast == .increased ? Color.primary : ring,
+                                   lineWidth: contrast == .increased ? 2 : 1.5)
+                    .opacity(active ? 1 : 0).allowsHitTesting(false)
+            }
+            .animation(Glide.reduced(reduceMotion) ? nil : .easeOut(duration: 0.10), value: active)
+    }
+}
+
 struct NoteRowView: View {
     let note: Note
     @ObservedObject var store: NoteStore
-    @Binding var selectedID: UUID?
+    let selectedID: UUID?
+    var selection: Namespace.ID?
+    var referenceDay = Date()
     /// While searching: the note's first line that matches, shown under the title.
     var snippet: String? = nil
     var compactTitle: NoteRowFormatting.CompactTitle?
     var searchTerms: [String] = []
-    var showFolder = false
+    var first = true
+    var last = true
+    var keyboardFocused = false
     /// Shows why a move did not work.
     var report: (String) -> Void = { _ in }
 
-    @State private var isHovered = false
+    var requestDelete: () -> Void = {}
 
-    // The row's selection and hover fill: one rounded shape. The selected row is a raised card (white in light mode,
-    // a lighter gray in dark mode) on the sidebar's frosted surface; hover is a faint primary.
-    private static let highlightCornerRadius: CGFloat = 7
-    private static let hoverOpacity: Double = 0.06
-    private static let cardColor = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.10) : .white
-    })
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var searching: Bool { !searchTerms.isEmpty }
+    private var tint: Color {
+        guard !searching, !note.pinned, let folder = note.folder else { return .accentColor }
+        return FolderRowView.color(for: folder)
+    }
 
     private var isSelected: Bool { note.id == selectedID }
 
-    /// The line under the title: the search snippet while searching, else the note's first line of text.
-    private var detail: String? {
-        snippet ?? NoteRowFormatting.preview(for: note)
-    }
-
-    private var time: String? {
-        note.modified.map { NoteRowFormatting.formattedModifiedTime($0) }
-    }
-
     private var title: String { note.title.isEmpty ? "Untitled" : note.title }
-    private var folder: String { note.folder ?? "Notes" }
+    private var folder: String { NoteRowFormatting.location(note.folder) }
     private var fullLabel: String { "\(title) · \(folder)" }
 
-    private var preview: Text {
-        let text = detail ?? "Empty note"
-        var styled = AttributedString(text)
-        for term in searchTerms {
-            if let range = styled.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
-                styled[range].inlinePresentationIntent = .stronglyEmphasized
-            }
-        }
-        let prefix: String? = showFolder ? folder : nil
-        let color = isSelected ? Color(nsColor: .textColor).opacity(0.96) : Color.primary.opacity(0.76)
-        return Text(prefix.map { $0 + "  " } ?? "").foregroundColor(.secondary)
-            + Text(styled).foregroundColor(color)
-    }
+    private var secondaryInk: Color { Color(white: scheme == .dark ? 0.73 : 0.38) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Group {
-                    if let compactTitle {
+                    if searching {
+                        SearchMatchText(text: title, terms: searchTerms)
+                            .lineLimit(2)
+                    } else if let compactTitle {
                         ViewThatFits(in: .horizontal) {
                             Text(title).fixedSize()
+                            if let label = compactTitle.datedLabel { Text(label).fixedSize() }
                             Text(compactTitle.label).fixedSize()
                             if compactTitle.keyword.count < 4 {
                                 Text(title).truncationMode(.middle)
@@ -211,15 +246,8 @@ struct NoteRowView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .accessibilityLabel(fullLabel)
-                if searchTerms.isEmpty, let time, !note.pinned {
-                    Spacer(minLength: 0)
-                    ViewThatFits(in: .horizontal) {
-                        Text(time).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize()
-                        Color.clear.frame(width: 0, height: 1)
-                    }.layoutPriority(-1)
-                }
-                if note.pinned {
+                .accessibilityLabel(!searching && note.pinned ? "\(title), Pinned, \(folder)" : fullLabel)
+                if searching && note.pinned {
                     Spacer(minLength: 0)
                     Image(systemName: "pin.fill")
                         .font(.system(size: 9))
@@ -228,24 +256,44 @@ struct NoteRowView: View {
                 }
             }
 
-            // Give the full row width to the preview.
-            preview
-                .font(.system(size: 12))
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let subtitle = NoteRowFormatting.subtitle(for: note, searching: searching, snippet: snippet, now: referenceDay)
+            if searching, let subtitle {
+                SearchMatchText(text: subtitle, terms: searchTerms)
+                    .font(.system(size: 12)).foregroundStyle(secondaryInk)
+                    .lineLimit(2)
+            } else if !searching && (subtitle != nil || keyboardFocused) {
+                HStack(spacing: 3) {
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11.5)).foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                            .accessibilityLabel("Last edited \(subtitle)")
+                    }
+                    if keyboardFocused {
+                        Spacer(minLength: 0)
+                        Image(systemName: "return")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(scheme == .dark ? Color(red: 0.75, green: 0.85, blue: 1) : Color(red: 0.08, green: 0.29, blue: 0.62))
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            if searching {
+                HStack(spacing: 5) {
+                    Image(systemName: note.folder == nil ? "tray.fill" : "folder.fill")
+                        .foregroundStyle(note.folder.map(FolderRowView.color(for:)) ?? .secondary)
+                    Text(folder).lineLimit(1)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary).padding(.top, 3)
+            }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        // 3 pt above and below: more notes fit in the sidebar; the card still has room around the text.
-        .padding(.top, 3)
-        .padding(.bottom, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Self.highlightCornerRadius)
-                .fill(isSelected ? Self.cardColor : isHovered ? Color.primary.opacity(Self.hoverOpacity) : Color.clear)
-                .shadow(color: .black.opacity(isSelected ? 0.14 : 0), radius: 1.5, y: 1)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, searching ? 9 : 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .modifier(LibraryHighlight(active: keyboardFocused))
+        .background { rowBackground }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
         .help(fullLabel)
         .contextMenu {
@@ -261,27 +309,40 @@ struct NoteRowView: View {
             if !store.folders.isEmpty {
                 Menu("Move to") {
                     ForEach(store.folders.filter { $0 != note.folder }, id: \.self) { name in
-                        Button(name) { move(to: name) }
+                        Button(NoteRowFormatting.location(name)) { move(to: name) }
                     }
                     if note.folder != nil {
                         Divider()
-                        Button("Notes (No Folder)") { move(to: nil) }
+                        Button(NoteRowFormatting.unsorted) { move(to: nil) }
                     }
                 }
             }
-            Button("Delete", role: .destructive) {
-                // Compute successor from the CURRENT snapshot. store.notes is
-                // @MainActor + @Published; we read it synchronously here on the main
-                // thread before the async delete mutates it.
-                let successor = NoteRowFormatting.successorID(afterDeleting: note.id, in: store.notes)
-                Task {
-                    do {
-                        try await store.delete(note.id)
-                        if selectedID == note.id { selectedID = successor }
-                    } catch { report(error.localizedDescription) }
+            Button("Delete", role: .destructive, action: requestDelete)
+        }
+    }
+
+    /// Only the outer ends are rounded, so notes in one section read as a single card.
+    private var rowBackground: some View {
+        let dark = scheme == .dark
+        let shape = UnevenRoundedRectangle(topLeadingRadius: first ? 10 : 0, bottomLeadingRadius: last ? 10 : 0,
+                                          bottomTrailingRadius: last ? 10 : 0, topTrailingRadius: first ? 10 : 0)
+        return shape.fill(dark ? Color(white: 0.2) : Color.white)
+            .overlay(shape.fill(isSelected && !keyboardFocused ? tint.opacity(dark ? 0.18 : 0.13) : Color.primary.opacity(isHovered && !keyboardFocused ? 0.055 : 0)))
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    let bar = Capsule().fill(tint).frame(width: 3).padding(.vertical, searching ? 11 : 6)
+                    if let selection, !Glide.reduced(reduceMotion) {
+                        bar.matchedGeometryEffect(id: "selection", in: selection, properties: .position)
+                    } else {
+                        bar
+                    }
                 }
             }
-        }
+            .overlay(alignment: .bottom) {
+                if !last && !keyboardFocused {
+                    Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 1).padding(.horizontal, 10)
+                }
+            }
     }
 }
 
@@ -294,6 +355,28 @@ extension NoteRowView {
     }
 }
 
+/// A passive anchor for middle clicks and the confirmation popover. Leave normal clicks, context menus and drags to SwiftUI.
+struct NoteRowTarget: NSViewRepresentable {
+    let id: UUID
+
+    final class Marker: NSView {
+        var noteID: UUID?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.noteID = id }
+
+    static func find(in view: NSView, matching: (Marker) -> Bool) -> Marker? {
+        guard !view.isHidden, !view.visibleRect.isEmpty else { return nil }
+        if let marker = view as? Marker, matching(marker) { return marker }
+        for child in view.subviews {
+            if let marker = find(in: child, matching: matching) { return marker }
+        }
+        return nil
+    }
+}
+
 // MARK: - Previews
 
 #if DEBUG
@@ -301,27 +384,27 @@ extension NoteRowView {
     let note = Note(
         id: UUID(),
         filename: "example.md",
-        body: "Sample note body for the regular state preview.\nA second line that should appear in the preview area.",
+        body: "Sample note body.",
         pinned: false,
         order: 0,
         modified: Date().addingTimeInterval(-3600)
     )
     let store = PreviewFixtures.makeStore(notes: [note])
-    return NoteRowView(note: note, store: store, selectedID: .constant(nil))
+    return NoteRowView(note: note, store: store, selectedID: nil)
         .frame(width: 220)
 }
 
 #Preview("Pinned") {
     let note = PreviewFixtures.pinnedNote()
     let store = PreviewFixtures.makeStore(notes: [note])
-    return NoteRowView(note: note, store: store, selectedID: .constant(note.id))
+    return NoteRowView(note: note, store: store, selectedID: note.id)
         .frame(width: 220)
 }
 
 #Preview("Long title (truncated)") {
     let note = PreviewFixtures.longTitleNote()
     let store = PreviewFixtures.makeStore(notes: [note])
-    return NoteRowView(note: note, store: store, selectedID: .constant(nil))
+    return NoteRowView(note: note, store: store, selectedID: nil)
         .frame(width: 220)
 }
 #endif

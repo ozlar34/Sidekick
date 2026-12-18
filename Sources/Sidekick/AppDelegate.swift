@@ -12,7 +12,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeyManager = HotkeyManager()
     let panelController = PanelController()
     internal var store: NoteStore?
-    private var settingsWindowController: SettingsWindowController?
     private var statusItem: NSStatusItem?
     #if DEBUG
     /// Non-nil only when launched with `--debug-port` (see DebugHarness).
@@ -28,6 +27,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.init()
         self.store = store
         self.panelController.store = store
+    }
+
+    private var guideController: GuideWindowController?
+
+    @objc func openGuide() {
+        if guideController == nil { guideController = GuideWindowController() }
+        guideController?.show()
+    }
+
+    func closeGuide() { guideController?.close() }
+
+    private func guideItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Discover Sidekick", action: #selector(openGuide), keyEquivalent: "")
+        item.target = self
+        return item
     }
 
     private var firstRunController: FirstRunWindowController?
@@ -51,10 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettings(_ sender: Any? = nil) {
-        if settingsWindowController == nil {
-            settingsWindowController = SettingsWindowController()
-        }
-        settingsWindowController?.show()
+        guard store != nil else { return }
+        closeGuide()
+        panelController.showSettings()
     }
 
     /// G-05: Builds NSApp.mainMenu with an App submenu (Quit) and an Edit
@@ -100,32 +113,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // File submenu (D-M-03) — MENU-01 + KBD-02
         let fileItem = NSMenuItem()
-        let fileMenu = PlainCommandMenu(title: "File")   // ⇧⌘N must reach New Folder, not New Note
+        let fileMenu = PlainCommandMenu(title: "File")
 
         let newNoteItem = NSMenuItem(
             title: "New Note",
             action: #selector(newNote(_:)),
-            keyEquivalent: "n"
+            keyEquivalent: "t"
         )
         newNoteItem.target = self
         fileMenu.addItem(newNoteItem)
 
-        // ⌘T also makes a new note, the way ⌘T opens a new tab in a browser. The item is hidden so the
-        // File menu shows New Note once; allowsKeyEquivalentWhenHidden keeps its shortcut working.
-        let newNoteTabItem = NSMenuItem(
-            title: "New Note",
-            action: #selector(newNote(_:)),
-            keyEquivalent: "t"
-        )
-        newNoteTabItem.target = self
-        newNoteTabItem.isHidden = true
-        newNoteTabItem.allowsKeyEquivalentWhenHidden = true
-        fileMenu.addItem(newNoteTabItem)
-
+        // A lowercase "n" with a Shift mask also matches plain ⌘N in AppKit.
         let newFolderItem = NSMenuItem(
             title: "New Folder",
             action: #selector(newFolder(_:)),
-            keyEquivalent: "n"
+            keyEquivalent: "N"
         )
         newFolderItem.keyEquivalentModifierMask = [.command, .shift]
         newFolderItem.target = self
@@ -341,6 +343,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bodyItem.target = self
         formatMenu.addItem(bodyItem)
 
+        formatMenu.addItem(.separator())
+        let formatting = NSMenuItem(title: "Show Formatting", action: #selector(showFormatting(_:)), keyEquivalent: "f")
+        formatting.keyEquivalentModifierMask = [.command, .shift]
+        formatting.target = self
+        formatMenu.addItem(formatting)
+        let toolbar = NSMenuItem(title: "Focus Toolbar", action: #selector(focusToolbar(_:)), keyEquivalent: "t")
+        toolbar.keyEquivalentModifierMask = [.command, .option]
+        toolbar.target = self
+        formatMenu.addItem(toolbar)
         formatItem.submenu = formatMenu
         mainMenu.addItem(formatItem)
 
@@ -368,9 +379,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         deleteItem.target = self
         noteMenu.addItem(deleteItem)
 
+        noteMenu.addItem(.separator())
+        let browse = NSMenuItem(title: "Browse Notes", action: #selector(browseNotes(_:)), keyEquivalent: "s")
+        browse.keyEquivalentModifierMask = [.option, .command]
+        browse.target = self
+        noteMenu.addItem(browse)
+
         noteItem.submenu = noteMenu
         mainMenu.addItem(noteItem)
 
+        let help = NSMenu(title: "Help")
+        help.addItem(guideItem())
+        let helpItem = NSMenuItem()
+        helpItem.submenu = help
+        mainMenu.addItem(helpItem)
         NSApp.mainMenu = mainMenu
         NSLog("[Sidekick] mainMenu installed")
     }
@@ -383,12 +405,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     internal func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            // Prefer the bundled template (card + slide-in strip silhouette — matches
-            // the app icon). Fall back to an SF Symbol if the resource is missing
-            // (dev-build without the install-script copy).
-            let bundled = Bundle.main.url(forResource: "StatusBarIconTemplate", withExtension: "png")
-                .flatMap { NSImage(contentsOf: $0) }
-            if let image = bundled {
+            // Look up the mask by name so AppKit loads both the 1x and 2x representations.
+            if let image = Bundle.main.image(forResource: "StatusBarIconTemplate") {
                 image.isTemplate = true
                 image.accessibilityDescription = "Sidekick"
                 button.image = image
@@ -433,6 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 tour.target = self
                 menu.addItem(tour)
             }
+            menu.addItem(guideItem())
             let settingsMenuItem = NSMenuItem(
                 title: "Settings",
                 action: #selector(openSettings(_:)),
@@ -480,19 +499,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         NSLog("[Sidekick] launched")
 
-        // One-shot move of legacy ~/Documents/Sidekick/ → ~/Library/Application Support/Sidekick/.
-        // Must run BEFORE NoteStore init so the path resolution below sees the migrated location.
-        StorageLocation.migrateDefaultLocationIfNeeded()
-
-        // NoteStore root: read from UserDefaults if set, otherwise the App Support default.
-        // `--debug-notes-folder` (DebugHarness) wins for this process only —
-        // never persisted, so a harness run can't touch the real notes.
-        let configuredPath = Defaults.store.string(forKey: Defaults.notesFolder)
-        var folder: URL = (configuredPath.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) })
-            ?? StorageLocation.defaultNotesFolder
         #if DEBUG
-        if let override = DebugHarness.notesFolderOverride { folder = override }
+        let override = DebugHarness.notesFolderOverride
+        #else
+        let override: URL? = nil
         #endif
+        let folder = override ?? StorageLocation.startupFolder
         do {
             if Defaults.isPreview, folder == StorageLocation.defaultNotesFolder,
                !FileManager.default.fileExists(atPath: folder.path),
@@ -500,9 +512,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try FileManager.default.copyItem(at: samples, to: folder)
             }
             let s = try NoteStore(folder: folder)
+            // Remember a successful first launch even when the folder was implicit.
+            if override == nil, !Defaults.isolated, (Defaults.store.string(forKey: Defaults.notesFolder) ?? "").isEmpty {
+                Defaults.store.set(folder.path, forKey: Defaults.notesFolder)
+            }
             self.store = s
             panelController.store = s              // inject BEFORE first toggle()
-            Task.detached { await s.reload() }     // CONTEXT.md: detached Task (NoteStore.reload is @MainActor)
             NSLog("[Sidekick] NoteStore initialised at \(folder.path)")
 
             // Only register the hotkey if the store is available — toggle()
@@ -516,10 +531,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !ok {
                 NSLog("[Sidekick] failed to register ⌃⌥⌘N — is another app claiming it?")
             }
-            if FirstRun.shouldShow() || (Defaults.isPreview && CommandLine.arguments.contains("--welcome")) {
-                showWelcome()
-            } else if Defaults.isPreview {
-                panelController.toggle()
+            let welcome = FirstRun.shouldShow() || (Defaults.isPreview && CommandLine.arguments.contains("--welcome"))
+            Task { [weak self] in
+                // Decide after the first scan. Never cover an existing note with onboarding.
+                await s.reload()
+                guard let self, self.panelController.panel == nil else { return }
+                if welcome {
+                    if Defaults.isPreview || !s.notes.isEmpty {
+                        self.showWelcome()
+                    } else {
+                        self.panelController.panelState.showingWelcome = true
+                        self.panelController.toggle()
+                    }
+                } else if Defaults.isPreview {
+                    self.panelController.toggle()
+                }
             }
         } catch {
             NSLog("[Sidekick] NoteStore init failed: \(error.localizedDescription) — hotkey not registered")
@@ -541,10 +567,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A title still being typed is committed (renamed) first: ending the edit fires the title field's commit.
         NSApp.keyWindow?.makeFirstResponder(nil)
         Task { @MainActor in
-            await store.flushOpenNotes()
-            sender.reply(toApplicationShouldTerminate: true)
+            let pending = await store.prepareToQuit()
+            guard let first = pending.first else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let needsCopy = store.needsRecoveryCopy(first)
+            if !HeadlessMode.isOn && self.confirmDiscardOnQuit(pending, needsCopy: needsCopy) {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            sender.reply(toApplicationShouldTerminate: false)
+            let panel = self.panelController
+            if panel.panel?.isVisible != true { panel.toggle() }
+            if panel.panelState.showingSettings { panel.closeSettings() }
+            panel.panelState.pendingDeleteID = nil
+            panel.panelState.dismissEditorControls()
+            var reviewID = first.id
+            if needsCopy {
+                do {
+                    guard let copy = try await store.saveConflictCopy(first) else { return }
+                    reviewID = copy
+                } catch {
+                    if !HeadlessMode.isOn { panel.panelState.problem = error.localizedDescription }
+                    return
+                }
+            }
+            panel.panelState.selectNew(reviewID)
+            panel.focusEditor()
         }
         return .terminateLater
+    }
+
+    private func confirmDiscardOnQuit(_ pending: [OpenNote], needsCopy: Bool) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Quit with unsaved edits?"
+        let subject = pending.count == 1 ? "“\(pending[0].title)”" : "\(pending.count) notes"
+        alert.informativeText = "Sidekick couldn’t save \(subject). If you quit now, you’ll lose the unsaved edits."
+        if needsCopy {
+            alert.informativeText += " The original file for “\(pending[0].title)” is missing. You can save a copy in Unsorted."
+        }
+        alert.addButton(withTitle: needsCopy ? "Save a Copy" : "Review Edits")
+        alert.addButton(withTitle: "Quit Without Saving").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -553,31 +618,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu action helpers (Phase 8 D-R-03)
 
-    /// Walk the view hierarchy rooted at `view` to find the editor's text view.
-    private func findEditor(in view: NSView?) -> NoteTextView? {
-        guard let view = view else { return nil }
-        if let tv = view as? NoteTextView { return tv }
-        for subview in view.subviews {
-            if let tv = findEditor(in: subview) { return tv }
-        }
-        return nil
-    }
-
     /// Test seam: the text view the Format actions and their validation use instead of the one in the panel.
     internal var formatTargetOverride: (() -> NoteTextView?)?
 
     /// The text view the Format actions edit: the panel's editor, or the test seam's.
     private func formatTarget() -> NoteTextView? {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return nil }
         if let override = formatTargetOverride { return override() }
-        guard let panel = panelController.panel else { return nil }
-        return findEditor(in: panel.contentView)
+        guard !panelController.panelState.searchingLibrary, panelController.panelState.libraryFocus == nil else { return nil }
+        return PanelController.editor(in: panelController.panel?.contentView)
     }
 
     // MARK: - Menu actions (Phase 8 D-R-01)
 
-    /// File > New Note (⌘N). MENU-01. Creates a note via the same path as
+    /// File > New Note (⌘T). MENU-01. Creates a note via the same path as
     /// the sidebar "+" button (SidebarView.swift:43-52) and selects it.
     @objc func newNote(_ sender: Any?) {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
         guard let store = self.store else { return }
         Task { @MainActor in
             do {
@@ -591,13 +648,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// File > New Folder (⇧⌘N). The sidebar's list makes it and starts its rename.
     @objc func newFolder(_ sender: Any?) {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
         guard panelController.panel?.isVisible == true else { return }   // the shortcut does not ask for validation
+        panelController.panelState.libraryFocus = nil
         panelController.closeSearch()
         panelController.panelState.showingLibrary = panelController.panelState.layout(at: panelController.panelWidth) != .split
         panelController.panelState.newFolderRequest += 1
     }
 
+    @objc func browseNotes(_ sender: Any?) {
+        panelController.browseNotes()
+    }
+
     @objc func reloadNotes(_ sender: Any?) {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
         guard let store = self.store else { return }
         Task { @MainActor in
             await store.reload()
@@ -618,6 +682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// validateUserInterfaceItem based on the selected note's pinned state
     /// (D-U-02). Action body toggles the pinned flag via store.setPinned.
     @objc func pinToggle(_ sender: Any?) {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
+        guard panelController.panelState.canActOnOpenNote else { return }
         guard let store = self.store,
               let id = panelController.panelState.selectedNoteID,
               let note = store.notes.first(where: { $0.id == id }) else { return }
@@ -626,23 +692,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Note > Delete (no shortcut — D-M-06 prevents keyboard accidents).
-    /// MENU-04 + D-U-03. Routes through store.delete → macOS Trash
-    /// (recoverable). Mirrors NoteRowView.contextMenu Delete (Sources/Sidekick/NoteRowView.swift:97-106).
+    /// Note > Delete asks for the same confirmation as the sidebar.
     @objc func deleteNote(_ sender: Any?) {
-        guard let store = self.store,
-              let id = panelController.panelState.selectedNoteID else { return }
-        let successor = NoteRowFormatting.successorID(afterDeleting: id, in: store.notes)
-        Task { @MainActor in
-            do {
-                try await store.delete(id)
-                panelController.panelState.selectedNoteID = successor
-            } catch { panelController.panelState.problem = error.localizedDescription }
-        }
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
+        guard panelController.panelState.canActOnOpenNote else { return }
+        guard let id = panelController.panelState.selectedNoteID else { return }
+        panelController.panelState.pendingDeleteID = id
     }
 
     // Format actions: each hands one command to the editor view, which changes the note document
     // (`NoteTextView.perform(_:)`). Heading shortcuts toggle: the same level again gives back a body line.
+
+    @objc func focusToolbar(_ sender: Any?) {
+        panelController.toggleToolbarFocus()
+    }
+
+    @objc func showFormatting(_ sender: Any?) {
+        panelController.toggleFormatting(keyboard: true)
+    }
 
     /// Format action (⌘B).
     @objc func formatBold(_ sender: Any?) { formatTarget()?.perform(.bold) }
@@ -717,19 +784,30 @@ extension AppDelegate: NSUserInterfaceValidations {
             // `isKeyWindow` is `NSApp.keyWindow === panel`, except headless (debug harness), where the panel counts as key.
             editorFocused = (panel?.isKeyWindow == true) && (panel?.firstResponder is NSTextView)
         }
-        let hasSelection = panelController.panelState.selectedNoteID != nil
+        let hasSelection = panelController.panelState.canActOnOpenNote
 
+        if panelController.panelState.showingSettings || store?.changingFolder == true {
+            switch action {
+            case #selector(openGuide), #selector(toggleSidekickPanel(_:)), #selector(openSettings(_:)): return true
+            default: return false
+            }
+        }
         switch action {
+        case #selector(browseNotes(_:)):
+            return panelVisible && panelController.panelState.renamingFolder == nil
         case #selector(findInNotes(_:)),
              #selector(newNote(_:)),
              #selector(newFolder(_:)),
              #selector(reloadNotes(_:)):
             return panelVisible                                   // D-V-05 + D-U-01
 
-        case #selector(toggleSidekickPanel(_:)),
+        case #selector(openGuide),
+             #selector(toggleSidekickPanel(_:)),
              #selector(openSettings(_:)):
             return true                    // always enabled — status bar must work whether panel is open or closed
 
+        case #selector(showFormatting(_:)), #selector(focusToolbar(_:)):
+            return panelVisible && panel?.firstResponder is NoteTextView && !panelController.panelState.searchingLibrary
         case #selector(formatBold(_:)),
              #selector(formatItalic(_:)),
              #selector(formatUnderline(_:)),
@@ -744,7 +822,7 @@ extension AppDelegate: NSUserInterfaceValidations {
              #selector(formatHeading2(_:)),
              #selector(formatHeading3(_:)),
              #selector(formatHeadingBody(_:)):
-            return editorFocused                                  // D-V-02
+            return editorFocused && !panelController.panelState.searchingLibrary
 
         case #selector(pinToggle(_:)):
             // D-U-02 dynamic title flip inside validation — Apple-documented
@@ -758,7 +836,7 @@ extension AppDelegate: NSUserInterfaceValidations {
             return hasSelection                                   // D-V-04
 
         case #selector(deleteNote(_:)):
-            return hasSelection                                   // D-V-04
+            return panelVisible && hasSelection
 
         default:
             // Edit submenu (Undo/Redo/Cut/Copy/Paste/Select All) uses
@@ -774,6 +852,7 @@ extension AppDelegate: NSUserInterfaceValidations {
 
 extension AppDelegate {
     @objc func findInNotes(_ sender: NSMenuItem) {
+        guard !panelController.panelState.showingSettings, store?.changingFolder != true else { return }
         switch sender.tag {
         case NSTextFinder.Action.nextMatch.rawValue: panelController.stepSearch(1)
         case NSTextFinder.Action.previousMatch.rawValue: panelController.stepSearch(-1)
@@ -822,7 +901,7 @@ final class PlainCommandMenu: NSMenu {
 
     /// The item, in this menu or a submenu, whose key is `key` with Shift stated in its mask.
     private func shiftedItem(for key: String) -> NSMenuItem? {
-        func states(_ item: NSMenuItem) -> Bool { item.keyEquivalent == key && item.keyEquivalentModifierMask.contains(.shift) }
+        func states(_ item: NSMenuItem) -> Bool { item.keyEquivalent.lowercased() == key && item.keyEquivalentModifierMask.contains(.shift) }
         return items.first(where: states) ?? items.lazy.compactMap { $0.submenu?.items.first(where: states) }.first
     }
 }

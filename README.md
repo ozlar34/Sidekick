@@ -10,12 +10,15 @@ Sidekick is a notes panel for macOS. Press a global shortcut and a panel slides 
 
 - A global shortcut shows and hides the panel. The panel floats at the screen edge and stays out of the way.
 - A rich-text editor over plain markdown. Formatting shows as formatting, not as markers: bold, italic, underline, strikethrough, inline code, links, headings, lists, checklists, quotes, dividers, code blocks and tables.
+- Click a task circle or press ⌘Return to toggle completion. A ring and count beside each heading track the tasks below it. Tasks before the first heading count toward the badge beside the note details. Blank tasks are ignored.
+- Select text to bring up the floating formatting toolbar. Click … for headings, lists, quotes and strikethrough. Escape hides the toolbar and keeps the text selected.
 - Your files stay as you wrote them. A block you did not touch is saved byte for byte, so your markdown keeps its spelling (`__bold__`, `*` bullets, CRLF line endings).
 - One `.md` file per note, in a folder you choose. A note's title is its file name. Changes made by other apps show up in the panel.
 - A sidebar to switch, pin and delete notes, and to drag them into the order you want.
-- Folders, one level deep. Each one is a real folder on disk, so Finder and other apps show the same structure.
+- Folders, one level deep. Unsorted shows notes saved directly in your notes directory. Each folder in the sidebar corresponds to a real subfolder on disk.
 - Deleted notes go to the Trash, and Undo brings one back.
-- Search all notes, and find in the open note.
+- Click **Find** below the note or press ⌘F to find text. Expand **Replace** to change one match or all matches in the open note. Choose **All notes** or click the sidebar magnifying glass to search the library.
+- In All notes, hover over a result or use ↑ and ↓ for a read-only preview. Return or a click opens the note at the first match. Esc returns to your draft. In a narrow panel, click Show all results to browse the list.
 - Native macOS app (Swift, SwiftUI and AppKit). No Electron, no web view.
 
 What changed in each version, and what comes in the next one, is in [CHANGELOG.md](CHANGELOG.md).
@@ -40,13 +43,26 @@ If step 4 does not work, you can remove the download mark in Terminal instead, t
 xattr -dr com.apple.quarantine /Applications/Sidekick.app
 ```
 
-On first launch, a welcome window shows the global shortcut and where notes are saved.
+On first launch, start typing in the blank note or click the shortcut in the welcome card to change it. The card fades when you start writing. If the folder already contains notes, a separate welcome window keeps them in view.
 
 ## Use
 
-Press **Control-Option-Command-N** (⌃⌥⌘N) to show or hide the panel. You can change this shortcut in Settings. A click on the Sidekick icon in the menu bar also shows the panel; a right-click shows Settings and Quit.
+Press **Control-Option-Command-N** (⌃⌥⌘N) to show or hide the panel. You can change this shortcut in Settings. A click on the Sidekick icon in the menu bar also shows the panel; a right-click shows Discover Sidekick, Settings and Quit.
 
-Notes are saved in `~/Library/Application Support/Sidekick` until you choose another folder in Settings.
+Open **Help → Discover Sidekick** for a guide to writing, organizing, searching and managing your files. You can also change the global shortcut in the Basics tab.
+
+New installations save Markdown files in `~/Sidekick`. If that name is already in use, Sidekick picks a free name such as `~/Sidekick 2`. Existing libraries stay in place when you update. The welcome card lets you start typing immediately or choose a folder in iCloud Drive or elsewhere on your Mac.
+
+Press **⌘,** to open Settings in the panel. Expand **Notes folder** to see its path or reveal it in Finder.
+
+- **Move my notes** transfers notes, folders, pins and order to an empty folder. Sidekick verifies the copies before putting the original note files in the Trash. Other files stay in place.
+- **Open another folder** switches libraries and leaves your current files in place.
+
+Press **⌥⌘T** in a note to focus the toolbar. Use ← and → to see each tool’s name and shortcut. Link is available when you select text or put the caret in a link. Press Return or Space to use a tool, or Escape to go back to writing.
+
+In Settings and the **Aa** formatting menu, use Tab, Shift-Tab or ↑ and ↓ to move the outline. Press Space or Return to activate the highlighted control. Use ← and → to adjust panel width or collapse and expand the notes folder. In Aa, the checkmark stays on the current style as you browse.
+
+Press **Escape** to return to the editor with your selection intact.
 
 ### Keyboard shortcuts
 
@@ -54,14 +70,19 @@ Notes are saved in `~/Library/Application Support/Sidekick` until you choose ano
 | --- | --- |
 | Show or hide the panel (anywhere) | ⌃⌥⌘N |
 | Hide the panel (first closes the find bar or clears a search) | Escape |
-| New note | ⌘N or ⌘T |
+| New note, ready to type in the body | ⌘T |
+| Browse notes | ⌥⌘S |
+| Move through the list, collapse or expand a folder | ↑ ↓, ← → |
+| Open the highlighted note, or return to the original note | Return, Escape |
 | New folder | ⇧⌘N |
 | Reload notes from the folder | ⌘R |
-| Search all notes | ⇧⌘F |
 | Find in note, next, previous | ⌘F, ⌘G, ⇧⌘G |
 | Use selection for Find | ⌘E |
 | Undo, redo | ⌘Z, ⇧⌘Z |
-| Undo the last note delete (right after it) | ⌘Z |
+| Restore the last deleted note before editing text | ⌘Z |
+| Focus the editor toolbar | ⌥⌘T |
+| Move between tools, activate a tool, return to writing | ← → or Tab, Return or Space, Escape |
+| Open or close Aa in the editor | ⇧⌘F |
 | Bold, italic, underline | ⌘B, ⌘I, ⌘U |
 | Strikethrough | ⇧⌘X |
 | Inline code | ⌥⌘C |
@@ -70,11 +91,12 @@ Notes are saved in `~/Library/Application Support/Sidekick` until you choose ano
 | Checklist | ⇧⌘L |
 | Heading 1, 2, 3, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 |
 | Open a link | ⌘-click |
+| Rename from the start of the note | ⇧Tab |
 | Move from the title to the note | Return or Tab |
 | Insert a divider | type `/hr` or `/divider` on an empty line |
 | Settings | ⌘, |
 
-Cut, copy, paste and select all use the usual ⌘X, ⌘C, ⌘V and ⌘A. Deleting a note has no shortcut on purpose; use the Note menu or the sidebar.
+Cut, copy, paste and select all use the usual ⌘X, ⌘C, ⌘V and ⌘A. To delete a note, middle-click its sidebar row or choose Delete from the row’s context menu or the Note menu. Check the filename and click **Move to Trash** to confirm. Press Escape to cancel.
 
 ## Privacy
 

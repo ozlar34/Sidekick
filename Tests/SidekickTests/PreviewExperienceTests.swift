@@ -4,6 +4,80 @@ import XCTest
 
 @MainActor
 final class PreviewExperienceTests: XCTestCase {
+    func testNewNoteFromEmptySearchClosesSearchAndOpensEditor() {
+        let state = PanelState()
+        state.searchVisible = true
+        state.searchFocused = true
+        state.searchScope = .all
+        state.showingLibrary = true
+        state.searchQuery = "   "
+        XCTAssertFalse(state.searchingLibrary)
+        state.searchQuery = "Lisbon"
+        XCTAssertTrue(state.searchingLibrary)
+        let id = UUID()
+        state.selectNew(id)
+        XCTAssertEqual(state.selectedNoteID, id)
+        XCTAssertFalse(state.searchVisible)
+        XCTAssertFalse(state.searchFocused)
+        XCTAssertFalse(state.showingLibrary)
+        XCTAssertEqual(state.searchQuery, "")
+    }
+
+    func testLivePreviewWrapsWithoutSelectingAndRefreshesWhenResultsChange() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try NoteStore(folder: folder, startWatcherImmediately: false)
+        let original = try await store.create()
+        let other = try await store.create()
+        try await store.update(other.id, body: "Café launch")
+        try await store.setPinned(other.id, true)
+        let draft = try XCTUnwrap(store.openNote(original.id, scheduler: TaskSaveScheduler(interval: 60)))
+        let editor = NoteTextView.make()
+        editor.attach(draft.content)
+        editor.replaceAllWithMarkdown("Launch draft")
+        editor.setSelectedRange(NSRange(location: 1, length: 3))
+        let state = PanelState()
+        state.selectedNoteID = original.id
+        state.searchVisible = true
+        state.searchScope = .all
+        state.searchQuery = "launch"
+        XCTAssertEqual(state.preview(in: store)?.id, other.id)
+        state.showingResultList = true
+        state.stepResult(-1, in: store)
+        XCTAssertFalse(state.showingResultList)
+        XCTAssertEqual(state.preview(in: store)?.body, draft.markdown)
+        state.stepResult(1, in: store)
+        XCTAssertEqual(state.preview(in: store)?.id, other.id)
+        try await store.update(other.id, body: "New text")
+        XCTAssertEqual(state.preview(in: store)?.id, original.id)
+        state.searchQuery = "missing"
+        state.stepResult(1, in: store)
+        XCTAssertNil(state.preview(in: store))
+        state.endSearch()
+        XCTAssertNil(state.highlightedResult)
+        XCTAssertNil(state.preview(in: store))
+        XCTAssertEqual(state.selectedNoteID, original.id)
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 3))
+        XCTAssertTrue(draft.isDirty)
+        XCTAssertEqual(try Data(contentsOf: draft.fileURL), Data())
+        await draft.flush()
+    }
+
+    func testPreviewCannotReceiveEditorCommandsOrShareUndoHistory() {
+        let root = NSView()
+        let preview = NoteTextView.makeSearchPreview()
+        root.addSubview(preview)
+        preview.load(markdown: "- [ ] Preview **only**")
+        XCTAssertFalse(preview.isEditable)
+        XCTAssertFalse(preview.isSelectable)
+        XCTAssertNil(PanelController.editor(in: root))
+        let editor = NoteTextView.make()
+        root.addSubview(editor)
+        XCTAssertTrue(PanelController.editor(in: root) === editor)
+        XCTAssertFalse(editor.undoManager === preview.undoManager)
+        XCTAssertFalse(editor.content.storage === preview.content.storage)
+    }
+
     func testSearchScopeKeepsQueryAndOnlyFiltersTheLibraryInAllNotes() {
         let state = PanelState()
         state.searchVisible = true

@@ -16,7 +16,7 @@ enum SidebarItem: Equatable {
 enum SidebarRow: Equatable {
     case note(UUID)
     case folder(String)
-    /// The "Pinned" and "Notes" headings.
+    /// The "Pinned" and "Unsorted" headings.
     case pinnedHeading
     case notesHeading
 }
@@ -85,8 +85,13 @@ struct SidebarDropTarget: ViewModifier {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
                 }
             }
-            // 4 pt more above and below: the list leaves 8 pt between rows, and a drop there must not be refused.
-            .background(SidebarDropArea(hover: hover, drop: drop).padding(.vertical, -4))
+            // Only headings have a gap above them. Adjacent notes must not overlap drop targets.
+            .background(SidebarDropArea(hover: hover, drop: drop).padding(.vertical, headerInset))
+    }
+
+    private var headerInset: CGFloat {
+        if case .note = row { return 0 }
+        return -4
     }
 
     /// The pointer is over the row's lower or upper half, or (nil) it left. False: the row does not take the item.

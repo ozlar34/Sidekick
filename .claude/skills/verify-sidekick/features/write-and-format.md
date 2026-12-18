@@ -5,6 +5,10 @@ A user types in the note editor, formats text with shortcuts or typed markdown, 
 ## Sub-features
 
 - `edit-type` typed text appears at the caret.
+- `edit-accessibility` the editor toolbar has one button per visible tool, and opening Aa exposes only its formatting commands.
+- `edit-toolbar` ⌥⌘T focuses Aa on the editor toolbar. Arrows skip disabled Link. Return and Space use the focused tool. Escape leaves the selection intact.
+- `edit-format-menu` ⇧⌘F opens Aa. The outline moves independently of active styles.
+- `edit-selection-bubble` a nonempty selection of editable text shows a floating toolbar. Escape hides the toolbar without closing the panel or dropping the selection.
 - `edit-bold` ⌘B makes the next typed text (or the selection) bold; the same pattern covers ⌘I, ⌘U, ⌘⇧X (strikethrough), ⌘⌥C (inline code).
 - `edit-typed-bullet` typing `- ` at a line start turns the line into a bullet.
 - `edit-blocks` ⌘⇧8 bulleted list, ⌘⇧7 numbered list, ⌘⇧9 block quote, ⌘⇧L checklist, ⌘⌥1/2/3 headings, ⌘⌥0 body.
@@ -15,7 +19,7 @@ A user types in the note editor, formats text with shortcuts or typed markdown, 
 ## How to get to it (user POV)
 
 - Summon the panel, select a note in the sidebar, click in the text and type.
-- Press a shortcut, or use the Format menu, or the `Aa` and checklist buttons above the text.
+- Select text for the floating toolbar, press a shortcut, use the Format menu, or use the `Aa` and checklist buttons below the text.
 
 ## Driving it with the debug harness
 
@@ -25,6 +29,10 @@ Preconditions:
 
 - **Open the note.** `n = skv.open_note("Plain paragraph first"); before = open(f"{skv.NOTES}/{n['filename']}", "rb").read(); sk.shot(E + "/1-before.png")`. `sk.state()["editor"]["blocks"]` is `['p','bullet','bullet','todo','checked','numbered','numbered','quote','p']`.
 - **Type at the end (`edit-type`).** `sk.select(sk.state()["editor"]["length"]); skv.type_("\nverify run ")`. `editor.text` ends with `verify run `.
+- **Floating toolbar (`edit-selection-bubble`).** On an unedited copy, use `sk.select(0, 0)` and `skv.named("right", "shift")`. Wait for `editor.selectionBubble` in the state. Its frame is relative to the editor’s top left. For Bold use window coordinates x = scrollFrameInWindow.x + selectionBubble.x + 22, y = scrollFrameInWindow.y + scrollFrameInWindow.h − selectionBubble.y − 19. Click with `sk.call("POST", "/click", {"space":"window","x":x,"y":y})`. Check the selection, the saved Markdown and the highlight. More is at the same height and x + 164. Escape hides the toolbar.
+- **Accessibility (`edit-accessibility`).** After ⌥⌘T read `sk.call("GET", "/accessibility")["elements"]`. Within Editor toolbar, check each button label, shortcut help, and Link availability. With the caret in a plain paragraph, open Aa using ⇧⌘F. Check for 14 buttons with help, Body selected, and no note body or sidebar. Press ↓, check that Body stays selected, then Escape and check that the editor returns. VoiceOver speech and cursor movement need a live session.
+- **Toolbar (`edit-toolbar`).** Place the caret in plain text and send `skv.key("t", "cmd", "opt")`. Check `toolbarFocus == "formatting"`. Use `skv.named("right")` twice to reach Find via Checklist. Repeat with selected text to reach Link. Capture the hint above each focused button. Use `sk.call("POST", "/key", {"key":"escape","to":"focused"})` and check the selection and file bytes. Test Space on Checklist and undo. At 320 pt the last tool creates a note. In split view the last tool hides the sidebar.
+- **Aa (`edit-format-menu`).** Select a word. Send `skv.key("F", "cmd", "shift")` and check `formattingVisible` and `formattingFocus == "bold"`. Use ↓ to move and Escape to close. Assert the selection and file bytes are unchanged. Reopen Aa, press Return, verify bold Markdown on disk and undo.
 - **Bold (`edit-bold`).** `skv.key("b", "cmd"); skv.type_("bold words"); skv.key("b", "cmd"); skv.type_(" end")`. `editor.markdown` contains `verify run **bold words** end`.
 - **Typed bullet (`edit-typed-bullet`).** `skv.type_("\n- typed bullet")`. `editor.blocks` ends with `'p', 'p', 'bullet'` and `editor.markdown` ends with `- typed bullet\n`.
 - **Save (`edit-save`).** `after = skv.wait_file(n["filename"], lambda b: b and b"**bold words**" in b, "save")`. `after.startswith(before)` is true and `after` ends with `\nverify run **bold words** end\n- typed bullet\n`.

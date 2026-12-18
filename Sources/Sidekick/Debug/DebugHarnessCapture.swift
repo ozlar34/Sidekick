@@ -23,8 +23,18 @@ extension DebugHarness {
 
         var cg: CGImage?
         var source = "window"
-        cg = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
-                                     [.boundsIgnoreFraming, .bestResolution])
+        if region == "confirmation" {
+            guard panel === self.panel, let popup = deletePopover, popup.isVisible else { throw fail("no delete confirmation") }
+            // Capture only our own two windows, preserving their actual screen positions.
+            let ids = CFArrayCreateMutable(nil, 2, nil)!
+            for window in [popup as NSWindow, panel] {
+                CFArrayAppendValue(ids, UnsafeRawPointer(bitPattern: window.windowNumber))
+            }
+            cg = CGImage(windowListFromArrayScreenBounds: .null, windowArray: ids, imageOption: [.boundsIgnoreFraming, .bestResolution])
+        } else {
+            cg = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
+                                         [.boundsIgnoreFraming, .bestResolution])
+        }
         if cg == nil || cg!.width <= 1, let cv = panel.contentView,
            let rep = cv.bitmapImageRepForCachingDisplay(in: cv.bounds) {
             cv.cacheDisplay(in: cv.bounds, to: rep)
@@ -33,8 +43,15 @@ extension DebugHarness {
         }
         guard var image = cg else { throw fail("capture failed") }
 
-        let scale = CGFloat(image.width) / panel.frame.width
+        let width = region == "confirmation" ? panel.frame.union(deletePopover?.frame ?? panel.frame).width : panel.frame.width
+        let scale = CGFloat(image.width) / width
         var cropRect: NSRect? = nil
+        if region == "confirmation", let popup = deletePopover {
+            let context = CGRect(x: 0, y: (max(panel.frame.maxY, popup.frame.maxY) - popup.frame.maxY - 90) * scale,
+                                 width: CGFloat(image.width), height: (popup.frame.height + 180) * scale)
+            cropRect = context.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            if let cropRect, let c = image.cropping(to: cropRect) { image = c }
+        }
         if region == "editor", let tv = Self.findTextView(in: panel.contentView) {
             let inWin = tv.convert(tv.visibleRect, to: nil)   // bottom-left origin
             // Window pixels have a top-left origin.

@@ -2,7 +2,7 @@ import AppKit
 import NoteDocument
 
 /// A format command of the new editor (menu, toolbar popover, checklist button, shortcut).
-enum NoteFormatCommand: Equatable {
+enum NoteFormatCommand: Hashable {
     case bold, italic, underline, strikethrough, code
     case bullet, numbered, quote, checklist
     /// A heading level (1...3), or nil for body.
@@ -299,7 +299,7 @@ extension NoteTextView {
     }
 
     /// Hands what the toolbar shows to `controller`, now and after every change of caret, selection or text.
-    func bindFormatState(to controller: EditorController) {
+    func bindFormatState(to controller: EditorController, publishImmediately: Bool = true) {
         onFormatStateChange = { [weak controller, weak self] state in
             guard let c = controller else { return }
             let canLink = self?.linkTarget() != nil
@@ -308,6 +308,6 @@ extension NoteTextView {
             if c.activeHeadingLevel != state.heading { c.activeHeadingLevel = state.heading }
             if c.activeLinePrefix != state.block { c.activeLinePrefix = state.block }
         }
-        publishFormatState()
+        if publishImmediately { publishFormatState() }
     }
 }

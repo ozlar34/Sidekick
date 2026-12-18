@@ -1,11 +1,19 @@
 import AppKit
+import Combine
 import NoteDocument
 
 /// The text of one open note as the editor shows it: its own text storage, its own undo history and
 /// the note document kept in step with the storage. One per open note. The single text view switches
 /// to another note's content with `NoteTextView.attach`, so storage and undo history never mix.
 @MainActor
-final class NoteContent {
+final class NoteContent: ObservableObject {
+    @Published private(set) var progress = ChecklistProgress()
+
+    private func refreshProgress() {
+        let latest = ChecklistProgress(blocks: document.blocks)
+        if latest != progress { progress = latest }
+    }
+
     let storage = NSTextStorage()
     let undoManager = UndoManager()
     private(set) var document = NoteDocument(markdown: "")
@@ -45,6 +53,7 @@ final class NoteContent {
 
     /// Called with the document's markdown after every edit made through the view.
     var onEdit: ((String) -> Void)?
+    var onReload: (() -> Void)?
 
     init(markdown: String = "") { reload(markdown: markdown) }
 
@@ -54,6 +63,7 @@ final class NoteContent {
     /// the undo history is dropped, because it describes text that is gone.
     func reload(markdown: String) {
         document = NoteDocument(markdown: markdown)
+        refreshProgress()
         let (text, tail) = NoteBuffer.attributed(for: document)
         tailKind = tail
         tailLine = text.string.components(separatedBy: "\n").count - 1
@@ -67,12 +77,14 @@ final class NoteContent {
         savedSelection = NSRange(location: 0, length: 0)
         savedScrollOrigin = .zero
         undoManager.removeAllActions()
+        onReload?()
     }
 
     /// Brings the document in line with the storage after an edit (paragraph diff: unedited blocks
     /// keep their original bytes), then reports the new markdown.
     func storageDidChange() {
         syncDocument()
+        refreshProgress()
         onEdit?(document.markdown())
     }
 

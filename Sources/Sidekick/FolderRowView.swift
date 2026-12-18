@@ -19,10 +19,11 @@ struct FolderRowView: View {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(Self.color(for: name))
-                .frame(width: 7, height: 7)
+        HStack(spacing: 6) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(Self.color(for: name))
+                .frame(width: 15)
             if isRenaming {
                 TextField("Folder Name", text: $draft)
                     .textFieldStyle(.plain)
@@ -35,7 +36,7 @@ struct FolderRowView: View {
                         DispatchQueue.main.async { fieldFocused = true }   // the field is in the window from the next turn
                     }
             } else {
-                SidebarSectionLabel(title: name)
+                SidebarSectionLabel(title: NoteRowFormatting.location(name))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
@@ -48,20 +49,17 @@ struct FolderRowView: View {
                 } else if !isOpen {
                     Text("\(count)")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 9, weight: .semibold))
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 10)
             }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 4)
-        .padding(.top, 10)
-        .padding(.bottom, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { if !isRenaming { toggle() } }
         .onHover { hovering = $0 }
@@ -82,23 +80,23 @@ struct FolderRowView: View {
 }
 
 extension FolderRowView {
-    /// The folder's dot colour: picked from its name, so a folder keeps its colour between launches (a
+    /// The folder's colour is picked from its name, so a folder keeps its colour between launches (a
     /// renamed folder can get another one). `hashValue` changes per launch, so the sum of the characters is used.
     static func color(for name: String) -> Color {
-        let palette: [Color] = [.orange, .green, .blue, .purple, .pink, .teal, .yellow, .red]
+        let palette: [Color] = [.orange, .green, .blue, .purple, .pink, .teal,
+                                Color(red: 0.12, green: 0.66, blue: 0.57), .red]
         let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
         return palette[sum % palette.count]
     }
 }
 
-/// A sidebar section heading (Pinned, Notes, a folder's name): small capitals in the secondary colour.
+/// The folder name keeps its original capitalization.
 struct SidebarSectionLabel: View {
     let title: String
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .bold))
-            .tracking(0.6)
-            .foregroundStyle(Color.primary.opacity(0.73))
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.primary)
     }
 }

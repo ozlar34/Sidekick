@@ -40,6 +40,8 @@ final class NoteSearchTests: XCTestCase {
     }
 
     func testSnippetStartsNearALateMatch() {
+        let sentence = note("Weekly", "We picked the blue cover for the launch.")
+        XCTAssertEqual(NoteSearch.rowSnippet(for: sentence, query: "launch"), "…cover for the launch.")
         let long = note("Long", "One two three four five six seven eight nine ten eleven needle here.\n")
         XCTAssertEqual(NoteSearch.snippet(for: long, query: "needle"), "…ten eleven needle here.")
     }

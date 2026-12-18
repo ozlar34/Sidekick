@@ -1,53 +1,41 @@
 import Foundation
 
-/// Default storage location for notes. Lives under
-/// `~/Library/Application Support/Sidekick/` — Apple's canonical path for
-/// app-private data — to avoid the macOS TCC prompt that fires on every
-/// rebuild for `~/Documents` access (TCC keys ad-hoc-signed binaries by
-/// cdhash, which changes on every `swift build`).
 enum StorageLocation {
-    static let appSupportSubdir = Defaults.isPreview ? "Sidekick Preview" : (Defaults.isolated ? "Sidekick Debug" : "Sidekick")
-    static let legacyDocumentsSubdir = "Documents/Sidekick"
+    private static let home = FileManager.default.homeDirectoryForCurrentUser
+    private static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent(Defaults.isPreview ? "Sidekick Preview" : (Defaults.isolated ? "Sidekick Debug" : "Sidekick"))
 
     static var defaultNotesFolder: URL {
-        FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first!
-            .appendingPathComponent(appSupportSubdir)
+        Defaults.isolated ? support : home.appendingPathComponent("Sidekick")
     }
 
-    static var legacyNotesFolder: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(legacyDocumentsSubdir)
+    /// The chooser is the only place that looks for iCloud Drive. Never manufacture a cloud directory.
+    static var iCloudDrive: URL? {
+        let url = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue ? url : nil
     }
 
-    /// One-shot migration from the legacy `~/Documents/Sidekick/` location to
-    /// the new App Support default. Best-effort: on failure, pin the legacy
-    /// path in UserDefaults so the app keeps working without data loss.
-    /// No-op when the user has explicitly set a custom `notesFolder`.
-    static func migrateDefaultLocationIfNeeded() {
-        guard !Defaults.isolated else { return }
-        let configured = Defaults.store.string(forKey: Defaults.notesFolder) ?? ""
-        guard configured.isEmpty else { return }
+    static var startupFolder: URL {
+        let configured = Defaults.store.string(forKey: Defaults.notesFolder)
+        if let configured, !configured.isEmpty { return URL(fileURLWithPath: configured) }
+        guard !Defaults.isolated else { return defaultNotesFolder }
+        return initialFolder(home: home, support: support)
+    }
 
-        let fm = FileManager.default
-        let old = legacyNotesFolder
-        let new = defaultNotesFolder
-
-        var oldIsDir: ObjCBool = false
-        let oldExists = fm.fileExists(atPath: old.path, isDirectory: &oldIsDir)
-        let newExists = fm.fileExists(atPath: new.path)
-
-        guard oldExists, oldIsDir.boolValue, !newExists else { return }
-
-        try? fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        do {
-            try fm.moveItem(at: old, to: new)
-            NSLog("[Sidekick] migrated notes folder: \(old.path) -> \(new.path)")
-        } catch {
-            NSLog("[Sidekick] notes folder migration failed: \(error.localizedDescription) — keeping legacy path")
-            Defaults.store.set(old.path, forKey: Defaults.notesFolder)
+    /// Keep both generations of existing libraries in place. A fresh install must never
+    /// take ownership of an unrelated project called Sidekick (or run a migration in it).
+    static func initialFolder(home: URL, support: URL) -> URL {
+        for url in [support, home.appendingPathComponent("Documents/Sidekick")] {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue { return url }
         }
+        var candidate = home.appendingPathComponent("Sidekick")
+        var number = 2
+        while FileOps.exists(candidate) {
+            candidate = home.appendingPathComponent("Sidekick \(number)")
+            number += 1
+        }
+        return candidate
     }
 }

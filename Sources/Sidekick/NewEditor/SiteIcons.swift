@@ -12,7 +12,7 @@ final class SiteIcons {
     /// The instance the pills ask. Tests put their own here.
     static var shared = SiteIcons(directory: defaultDirectory,
                                   isEnabled: { UserDefaults.standard.bool(forKey: Defaults.showSiteIcons) },
-                                  fetch: SiteIcons.fetchFavicon)
+                                  fetch: { await SiteIcons.fetchFavicon(host: $0) })
 
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!

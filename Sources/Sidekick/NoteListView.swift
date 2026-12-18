@@ -11,15 +11,20 @@ struct NoteListView: View {
     @Binding var renamingFolder: String?
     let openResult: (UUID) -> Void
     @ObservedObject var panelState: PanelState
+    var resultsHidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage(Defaults.collapsedFolders) private var collapsedFolders: String = ""
+    // A single day-change observer keeps all visible timestamps current across midnight.
+    @State private var referenceDay = Date()
     @State private var dragged: SidebarItem?
+    @State private var lastPinChange: UUID?
     @State private var problem: String?
+    @State private var creatingFromSearch = false
 
     private var pinnedNotes: [Note] { store.notes.filter(\.pinned) }
-    /// The notes at the top level that are not pinned.
-    private var looseNotes: [Note] { notes(in: nil) }
+    @Namespace private var selection
+    @AccessibilityFocusState private var accessibleRow: LibraryRow.ID?
     private func notes(in folder: String?) -> [Note] { store.notes.filter { !$0.pinned && $0.folder == folder } }
 
     var body: some View {
@@ -30,19 +35,45 @@ struct NoteListView: View {
                         guard let id else { return }
                         // Wait for a newly inserted row or an opened folder. A nil anchor
                         // scrolls only far enough to reveal a row outside the viewport.
-                        DispatchQueue.main.async { reader.scrollTo(id) }
+                        DispatchQueue.main.async { reader.scrollTo(LibraryRow.ID.note(id)) }
                     }
-            } else {
+                    .onChange(of: panelState.libraryFocus, initial: true) { _, focus in
+                        guard let focus else { accessibleRow = nil; return }
+                        DispatchQueue.main.async {
+                            guard panelState.libraryFocus == focus else { return }
+                            reader.scrollTo(focus)
+                            accessibleRow = focus
+                        }
+                    }
+                    .onChange(of: renamingFolder) { _, name in
+                        // A new folder below the viewport needs to mount before its text field can focus.
+                        guard let name else { return }
+                        DispatchQueue.main.async { reader.scrollTo(LibraryRow.ID.folder(name)) }
+                    }
+            } else if panelState.results(in: store).isEmpty {
+                SearchEmptyView(title: TitleRules.fileBase(forTitle: query), create: createFromSearch) {
+                    query = ""
+                    panelState.searchFocusRequest += 1
+                }
+                .disabled(creatingFromSearch)
+            } else if !resultsHidden {
                 searchResults
-                    .onChange(of: panelState.highlightedResult) { _, id in
-                        if let id { reader.scrollTo(id) }
+                    .onChange(of: panelState.preview(in: store)?.id, initial: true) { _, id in
+                        if let id { DispatchQueue.main.async { reader.scrollTo(id) } }
                     }
             }
+        }
+        .onReceive(panelState.libraryCommands, perform: navigate)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            referenceDay = Date()
         }
         .onChange(of: newFolderRequest) { _, _ in createFolder() }
         // The panel can be open without the keyboard (the user works in another app); the name field needs it.
         .onChange(of: renamingFolder) { _, name in
-            if name != nil { (NSApp.delegate as? AppDelegate)?.panelController.panel?.makeKey() }
+            if name != nil {
+                panelState.libraryFocus = nil
+                if !HeadlessMode.isOn { (NSApp.delegate as? AppDelegate)?.panelController.panel?.makeKey() }
+            }
         }
         // A note selected from elsewhere (a search, a new note, an undone delete) must show: its folder opens.
         .onChange(of: selectedID) { _, id in
@@ -56,96 +87,148 @@ struct NoteListView: View {
     }
 
     private var searchResults: some View {
-        let matches = NoteSearch.results(store.notes, query: query)
-        let grouped = Dictionary(grouping: matches, by: { $0.title.lowercased() })
-        let labels = NoteRowFormatting.compactTitles(in: matches)
+        let matches = panelState.results(in: store)
+        let active = panelState.preview(in: store)?.id
         let terms = NoteSearch.terms(query)
         return List {
             ForEach(matches) { note in
-                row(note, compactTitle: labels[note.title], terms: terms,
-                    showFolder: (grouped[note.title.lowercased()]?.count ?? 0) > 1)
+                row(note, compactTitle: nil, terms: terms,
+                    resultID: active, first: matches.first?.id == note.id, last: matches.last?.id == note.id)
                     .id(note.id)
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.accentColor,
-                        lineWidth: panelState.searchFocused && (panelState.highlightedResult ?? matches.first?.id) == note.id ? 1.5 : 0)
-                        .allowsHitTesting(false))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 1, bottom: 0, trailing: 1))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
-        .overlay {
-            if matches.isEmpty {
-                EmptyStateView(symbol: "magnifyingglass", title: "No Matches",
-                               message: "No note holds every word you typed.",
-                               action: (label: "Clear Search", perform: { query = "" }), compact: true)
-            }
+    }
+
+    private var collapsed: Set<String> { Set(collapsedFolders.split(separator: "/").map(String.init)) }
+    private var visibleRows: [LibraryRow] {
+        LibraryRow.visible(notes: store.notes, folders: store.folders, collapsed: collapsed, renaming: renamingFolder)
+    }
+
+    private func navigate(_ command: LibraryNavigation.Command) {
+        let navigation = LibraryNavigation(entries: visibleRows, collapsed: collapsed)
+        let selected = store.notes.first { $0.id == selectedID }
+        switch navigation.action(command, focus: panelState.libraryFocus, selected: selected) {
+        case .focus(let id): panelState.libraryFocus = id
+        case .expand(let name, let open):
+            panelState.libraryFocus = .folder(name)
+            setOpen(name, open)
+        case .open(let id):
+            if let note = store.notes.first(where: { $0.id == id }) { activate(note, searching: false) }
+        case .create(let name): createNote(in: name)
+        case nil: break
         }
     }
 
     private var allNotes: some View {
-        // List(selection:) is backed by NSTableView, which
-        // absorbs the first click as a first-responder/focus event in a
-        // .nonactivatingPanel — so the first click never reached the
-        // selection binding. A plain List + per-row .onTapGesture handles
-        // the tap at the SwiftUI level before AppKit's table focus
-        // machinery, so the very first click switches the note.
-        List {
-            if !pinnedNotes.isEmpty {
-                Section {
-                    rows(pinnedNotes)
-                } header: {
-                    heading("Pinned", .pinnedHeading)
+        let entries = visibleRows
+        let motion = Glide.animation(reduceMotion: reduceMotion)
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(entries) { entry in
+                    libraryItem(entry)
+                        .accessibilityFocused($accessibleRow, equals: entry.id)
+                        // A moving note must cover the rows and folder labels it passes over.
+                        .zIndex(entry.id == lastPinChange.map(LibraryRow.ID.note) ? 1 : 0)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -8)),
+                                                removal: .opacity.combined(with: .offset(x: -12))))
                 }
             }
-            ForEach(store.folders, id: \.self) { name in
-                folderRow(name)
-                if isOpen(name) {
-                    let children = notes(in: name)
-                    if children.isEmpty && renamingFolder != name && !pinnedNotes.contains(where: { $0.folder == name }) {
-                        Button { createNote(in: name) } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label("New note here", systemImage: "plus").fixedSize()
-                                Text("New note")
-                            }
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 6)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("New note in \(name)")
-                        .modifier(dropTarget(.folder(name)))
-                    }
-                    rows(children)
+            .padding(.horizontal, 9)
+            .padding(.bottom, 8)
+            .animation(motion, value: entries.map(\.id))
+            .animation(motion, value: selectedID)
+            .onChange(of: entries.map(\.id)) { _, ids in
+                guard let focus = panelState.libraryFocus, !ids.contains(focus) else { return }
+                if ids.isEmpty || ids == [.unsorted] {
+                    panelState.libraryFocus = nil
+                    if !panelState.showingLibrary { (NSApp.delegate as? AppDelegate)?.panelController.focusEditor() }
+                } else {
+                    navigate(.begin)
                 }
             }
-            if pinnedNotes.isEmpty && store.folders.isEmpty {
-                rows(looseNotes)
-            } else {
-                // The heading stays when no note is left here: it is where a note is dropped to leave its folder.
-                Section {
-                    rows(looseNotes)
-                } header: {
-                    heading("Notes", .notesHeading)
-                }
+            .onChange(of: pinnedNotes.map(\.id)) { old, new in
+                lastPinChange = Set(old).symmetricDifference(new).first
             }
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)   // let sidebar vibrancy show through
-        .animation(.easeInOut(duration: 0.15), value: selectedID)
+    }
+
+    @ViewBuilder
+    private func libraryItem(_ entry: LibraryRow) -> some View {
+        switch entry {
+        case .pinned:
+            heading("Pinned", icon: "pin.fill", .pinnedHeading)
+        case .folder(let name, let count):
+            folderRow(name, count: count)
+                .modifier(LibraryHighlight(active: panelState.libraryFocus == entry.id))
+                .padding(.vertical, 4)
+        case .empty(let name):
+            Button { createNote(in: name) } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("New note here", systemImage: "plus").fixedSize()
+                    Text("New note")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(LibraryHighlight(active: panelState.libraryFocus == entry.id))
+            .accessibilityLabel("New note in \(name)")
+            .modifier(dropTarget(.folder(name)))
+        case .unsorted:
+            // Keep the drop target even when every note is in a folder.
+            heading(NoteRowFormatting.unsorted, icon: "tray.fill", .notesHeading)
+        case .note(let note, let label, let first, let last):
+            let reduced = Glide.reduced(reduceMotion)
+            row(note, compactTitle: label, first: first, last: last)
+                .onDrag { startDrag(.note(note.id)) }
+                .modifier(dropTarget(.note(note.id)))
+                .keyframeAnimator(initialValue: 0.0, trigger: note.pinned) { row, lift in
+                    let amount = reduced ? 0 : lift
+                    row.scaleEffect(1 + 0.015 * amount)
+                        .shadow(color: .black.opacity(0.14 * amount), radius: 5, y: 3)
+                } keyframes: { _ in
+                    CubicKeyframe(1, duration: Glide.duration * 0.4)
+                    CubicKeyframe(0, duration: Glide.duration * 0.6)
+                }
+        }
     }
 
     // One builder for every note row, so styling and tap behaviour cannot
     // diverge between pinned, folder, top-level and search rows.
     @ViewBuilder
     private func row(_ note: Note, compactTitle: NoteRowFormatting.CompactTitle?,
-                     terms: [String] = [], showFolder: Bool = false) -> some View {
+                     terms: [String] = [], resultID: UUID? = nil,
+                     first: Bool = true, last: Bool = true) -> some View {
         // The row draws its own selection and hover highlight.
-        NoteRowView(note: note, store: store, selectedID: $selectedID,
+        let active = terms.isEmpty ? selectedID : resultID
+        NoteRowView(note: note, store: store, selectedID: active, selection: terms.isEmpty ? selection : nil, referenceDay: referenceDay,
                     snippet: terms.isEmpty ? nil : NoteSearch.rowSnippet(for: note, query: query),
-                    compactTitle: compactTitle, searchTerms: terms, showFolder: showFolder, report: { problem = $0 })
+                    compactTitle: compactTitle, searchTerms: terms,
+                    first: first, last: last, keyboardFocused: terms.isEmpty && panelState.pendingDeleteID == nil && panelState.libraryFocus == .note(note.id),
+                    report: { problem = $0 },
+                    requestDelete: { panelState.pendingDeleteID = note.id })
+            .background(NoteRowTarget(id: note.id))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.red.opacity(0.06))
+                    .strokeBorder(Color.red.opacity(0.45), lineWidth: 1)
+                    .opacity(panelState.pendingDeleteID == note.id ? 1 : 0)
+                    .animation(Glide.animation(reduceMotion: reduceMotion), value: panelState.pendingDeleteID)
+                    .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
             .onTapGesture { activate(note, searching: !terms.isEmpty) }
             .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(selectedID == note.id ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(active == note.id ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { activate(note, searching: !terms.isEmpty) }
             .accessibilityAction(named: Text("Move Up")) { move(note, down: false) }
             .accessibilityAction(named: Text("Move Down")) { move(note, down: true) }
@@ -168,29 +251,28 @@ struct NoteListView: View {
         else { selectedID = note.id }
     }
 
-    private func rows(_ notes: [Note]) -> some View {
-        let labels = NoteRowFormatting.compactTitles(in: notes)
-        return ForEach(notes) { note in
-            row(note, compactTitle: labels[note.title])
-                .onDrag { startDrag(.note(note.id)) }
-                .modifier(dropTarget(.note(note.id)))
-                .id(note.id)
+    private func heading(_ title: String, icon: String, _ target: SidebarRow) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: target == .pinnedHeading ? 11 : 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 15)
+                .accessibilityHidden(true)
+            SidebarSectionLabel(title: title)
         }
-    }
-
-    private func heading(_ title: String, _ target: SidebarRow) -> some View {
-        SidebarSectionLabel(title: title)
-            .padding(.leading, 8)   // a List section header sits further left than its rows: line it up with the note titles
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .modifier(dropTarget(target))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(.isHeader)
+        .modifier(dropTarget(target))
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
-    private func folderRow(_ name: String) -> some View {
+    private func folderRow(_ name: String, count: Int) -> some View {
         let folder = FolderRowView(
-            name: name, count: notes(in: name).count, isOpen: isOpen(name), isRenaming: renamingFolder == name,
-            toggle: { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { setOpen(name, !isOpen(name)) } },
+            name: name, count: count, isOpen: isOpen(name), isRenaming: renamingFolder == name,
+            toggle: { setOpen(name, !isOpen(name)) },
             newNote: { createNote(in: name) },
             startRename: { renamingFolder = name },
             endRename: { endRename(name, $0) },
@@ -225,6 +307,16 @@ struct NoteListView: View {
             return nil
         }
         return provider
+    }
+
+    private func createFromSearch() {
+        guard !creatingFromSearch, panelState.searchingLibrary, panelState.results(in: store).isEmpty else { return }
+        let title = query
+        creatingFromSearch = true
+        run {
+            defer { creatingFromSearch = false }
+            panelState.selectNew(try await store.create(title: title).id)
+        }
     }
 
     // MARK: - Folders

@@ -4,6 +4,22 @@ import XCTest
 @MainActor
 final class NoteStoreIntegrationTests: XCTestCase {
 
+    func testCreateFromSearchUsesSafeUniqueTitleInUnsorted() async throws {
+        let tmp = TempFolder()
+        let store = try NoteStore(folder: tmp.url, startWatcherImmediately: false)
+        let original = try await store.create(title: "Lisbon-Porto")
+        try await store.update(original.id, body: "Keep me")
+        let note = try await store.create(title: "  Lisbon/Porto  ")
+        XCTAssertEqual(note.filename, "Lisbon-Porto 2.md")
+        XCTAssertEqual(note.title, "Lisbon-Porto 2")
+        XCTAssertNil(note.folder)
+        XCTAssertEqual(try Data(contentsOf: tmp.url.appendingPathComponent(note.filename)), Data())
+        XCTAssertEqual(try Data(contentsOf: tmp.url.appendingPathComponent(original.filename)), Data("Keep me".utf8))
+        let long = try await store.create(title: String(repeating: "🌊", count: 100))
+        XCTAssertEqual(long.title.utf8.count, TitleRules.maxBytes)
+        XCTAssertEqual(long.filename, long.title + ".md")
+    }
+
     func testCreateWritesFile() async throws {
         let tmp = TempFolder()
         let store = try NoteStore(folder: tmp.url)
